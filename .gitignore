@@ -1,0 +1,45 @@
+# Virtual environments
+venv/
+env/
+.venv/
+Scripts/
+Lib/
+Include/
+pyvenv.cfg
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# IDE / editor
+.vscode/
+.idea/
+.continue/
+*.swp
+*~
+.~lock.*
+
+# Secrets — never commit real credentials
+.env
+.env.local
+.env.*.local
+
+# Test / tool caches
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Local exports and transfer artifacts (may contain inventory data)
+*.tar.gz
+dnac_inventory_*.xlsx
+dnac_inventory_*.csv
+cdp_isis_gaps_*.csv
+buildings_current.csv
+buildings_corrected.csv

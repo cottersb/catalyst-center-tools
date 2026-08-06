@@ -1,0 +1,125 @@
+import pytest
+
+from devices import get_all_device_uuids, get_all_devices
+from run_commands import (
+    aggregate_device_data,
+    build_parser,
+    main,
+    resolve_commands,
+)
+from task_status import extract_file_id
+
+MOCK_TOKEN = "mock-token"
+
+
+def test_get_all_device_uuids_pagination(make_mock_requests):
+    make_mock_requests(total=1205)
+    uuids = get_all_device_uuids(token=MOCK_TOKEN)
+    assert len(uuids) == 1205
+    assert uuids[0] == "dev-1"
+    assert uuids[-1] == "dev-1205"
+
+
+def test_get_all_devices_includes_inventory_fields(make_mock_requests):
+    make_mock_requests(total=3)
+    devices = get_all_devices(token=MOCK_TOKEN)
+    assert len(devices) == 3
+    assert devices[0]["hostname"] == "sw-1.lab.local"
+    assert devices[0]["platformId"] == "C9300-48P"
+
+
+def test_main_executes_full_pipeline_and_exports(make_mock_requests, capsys, tmp_path, monkeypatch):
+    """Full path: batches → wait task → download file → aggregate → export."""
+    make_mock_requests(total=45)  # 3 batches of 20/20/5 — enough without being huge
+    monkeypatch.chdir(tmp_path)
+
+    rc = main(["show version", "show inventory", "-o", "test_export"])
+    captured = capsys.readouterr()
+
+    assert rc == 0
+    assert "Commands to run (2):" in captured.out
+    assert "show version" in captured.out
+    assert "Found 45 device(s)" in captured.out
+    # Submit all batches first, then collect — not wait-per-batch
+    assert "Phase 1: submitting 3 batch(es)" in captured.out
+    assert "Submitting batch 3/3" in captured.out
+    assert "Phase 2: collecting results for 3 submitted batch(es)" in captured.out
+    assert "Collecting batch 3/3" in captured.out
+    assert "Aggregated 45 device result row(s)" in captured.out
+    assert "Results written to" in captured.out
+
+    exports = list(tmp_path.glob("test_export.xlsx")) + list(tmp_path.glob("test_export.csv"))
+    assert len(exports) == 1
+
+
+def test_resolve_commands_from_cli_and_file(tmp_path):
+    cmd_file = tmp_path / "cmds.txt"
+    cmd_file.write_text("# comment\nshow clock\n\nshow ip route\n", encoding="utf-8")
+
+    args = build_parser().parse_args([
+        "show version",
+        "-c", "show inventory",
+        "-f", str(cmd_file),
+    ])
+    commands = resolve_commands(args)
+    assert commands == [
+        "show clock",
+        "show ip route",
+        "show version",
+        "show inventory",
+    ]
+
+
+def test_resolve_commands_defaults_when_empty():
+    args = build_parser().parse_args([])
+    commands = resolve_commands(args)
+    assert commands == ["show version", "show inventory"]
+
+
+def test_get_all_device_uuids_exact_limit(make_mock_requests):
+    make_mock_requests(total=500)
+    uuids = get_all_device_uuids(token=MOCK_TOKEN)
+    assert len(uuids) == 500
+    assert uuids[0] == "dev-1"
+    assert uuids[-1] == "dev-500"
+
+
+def test_get_all_device_uuids_no_devices(make_mock_requests):
+    make_mock_requests(total=0)
+    with pytest.raises(Exception) as exc:
+        get_all_device_uuids(token=MOCK_TOKEN)
+    assert "No devices found" in str(exc.value)
+
+
+def test_extract_file_id():
+    assert extract_file_id('{"fileId": "abc-123"}') == "abc-123"
+    assert extract_file_id({"fileId": "xyz"}) == "xyz"
+    assert extract_file_id(None) is None
+    assert extract_file_id("not-json") is None
+
+
+def test_aggregate_device_data_joins_inventory():
+    devices = [
+        {
+            "id": "dev-1",
+            "hostname": "core-1",
+            "platformId": "C9500",
+            "serialNumber": "SN1",
+            "softwareVersion": "17.9",
+            "managementIpAddress": "10.1.1.1",
+        }
+    ]
+    parsed = [
+        [
+            {
+                "deviceUuid": "dev-1",
+                "commandResponses": {
+                    "SUCCESS": {"show version": "IOS XE ..."},
+                },
+            }
+        ]
+    ]
+    rows = aggregate_device_data(parsed, devices)
+    assert len(rows) == 1
+    assert rows[0]["hostname"] == "core-1"
+    assert rows[0]["show version_response"] == "IOS XE ..."

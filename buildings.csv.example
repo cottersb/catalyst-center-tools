@@ -1,0 +1,2 @@
+site_id,name,parent_name,site_name_hierarchy,address,latitude,longitude,country
+,Example Building,Global/Region/Site,Global/Region/Site/Example Building,"1 Example Street, Exampleville, EX 00000, United States",37.0,-122.0,United States
