@@ -2,15 +2,12 @@ from check_cdp_isis import (
     analyze_records,
     filter_scoped_devices,
     find_gaps_for_device,
-    find_retry_uuids,
     hostname_in_scope,
-    merge_records,
     normalize_hostname,
     normalize_interface,
     parse_cdp_neighbors_detail,
     parse_isis_neighbors,
     peer_in_scope,
-    record_needs_retry,
 )
 
 
@@ -55,6 +52,8 @@ def test_hostname_markers():
     assert hostname_in_scope("a-bn-b")
     assert hostname_in_scope("SITE-DS-01")
     assert hostname_in_scope("site-ds-agg-02.example.com")
+    assert hostname_in_scope("SITE-DP-01")
+    assert hostname_in_scope("edge-dh-01.example.com")
     assert not hostname_in_scope("ACCESS-SW-01")
     assert not hostname_in_scope("")
 
@@ -109,76 +108,17 @@ def test_filter_scoped_devices():
         {"hostname": "SITE-ACCESS-01", "id": "2"},
         {"hostname": "SITE-BN-CORE", "id": "3"},
         {"hostname": "SITE-DS-01", "id": "4"},
+        {"hostname": "SITE-DP-01", "id": "5"},
+        {"hostname": "SITE-DH-01", "id": "6"},
     ]
     scoped = filter_scoped_devices(devices)
-    assert {d["hostname"] for d in scoped} == {"SITE-EN-01", "SITE-BN-CORE", "SITE-DS-01"}
-
-
-def test_record_needs_retry_ping_reachable():
-    bad = {
-        "deviceUuid": "u1",
-        "commandResponses": {
-            "SUCCESS": {},
-            "FAILURE": {
-                "show cdp neighbors detail": (
-                    "Device is not accessible due to not being ping reachable"
-                ),
-            },
-        },
+    assert {d["hostname"] for d in scoped} == {
+        "SITE-EN-01",
+        "SITE-BN-CORE",
+        "SITE-DS-01",
+        "SITE-DP-01",
+        "SITE-DH-01",
     }
-    assert record_needs_retry(bad) is True
-
-    good = {
-        "deviceUuid": "u2",
-        "commandResponses": {
-            "SUCCESS": {
-                "show cdp neighbors detail": "Device ID: x\nInterface: Gi1/0/1,  Port ID (outgoing port): Gi1/0/2",
-                "show isis neighbors": (
-                    "System Id       Type Interface   IP Address      State Holdtime Circuit Id\n"
-                    "SW-EN-01        L2   Gi1/0/1     10.0.0.1        UP    25       01\n"
-                ),
-            },
-            "FAILURE": {},
-        },
-    }
-    assert record_needs_retry(good) is False
-
-
-def test_find_retry_uuids_includes_missing_and_failed():
-    requested = ["a", "b", "c"]
-    records = [
-        {
-            "deviceUuid": "a",
-            "commandResponses": {
-                "SUCCESS": {
-                    "show cdp neighbors detail": "Device ID: x\nInterface: Gi1/0/1,  Port ID (outgoing port): Gi1/0/2",
-                    "show isis neighbors": (
-                        "System Id       Type Interface   IP Address      State Holdtime Circuit Id\n"
-                        "SW-EN-01        L2   Gi1/0/1     10.0.0.1        UP    25       01\n"
-                    ),
-                },
-                "FAILURE": {},
-            },
-        },
-        {
-            "deviceUuid": "b",
-            "commandResponses": {
-                "SUCCESS": {},
-                "FAILURE": {
-                    "show cdp neighbors detail": "Device is not accessible due to being ping reachable",
-                },
-            },
-        },
-    ]
-    # c missing entirely; b failed
-    assert find_retry_uuids(records, requested) == ["b", "c"]
-
-
-def test_merge_records_prefers_retry():
-    base = [{"deviceUuid": "a", "v": 1}, {"deviceUuid": "b", "v": 1}]
-    retry = [{"deviceUuid": "b", "v": 2}]
-    merged = {r["deviceUuid"]: r["v"] for r in merge_records(base, retry)}
-    assert merged == {"a": 1, "b": 2}
 
 
 def test_analyze_records_end_to_end():

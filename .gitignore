@@ -41,5 +41,6 @@ htmlcov/
 dnac_inventory_*.xlsx
 dnac_inventory_*.csv
 cdp_isis_gaps_*.csv
+redundancy_*.csv
 buildings_current.csv
 buildings_corrected.csv

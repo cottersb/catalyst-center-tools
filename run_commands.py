@@ -6,13 +6,16 @@ End-to-end flow (same as run_commands-catcsdk.py, without the SDK):
   2. Fetch all devices (paginated)
   3. Submit read-only commands in batches of 20 (do not wait between batches)
   4. After all batches are submitted, poll each task, extract fileId, download results
-  5. Aggregate device metadata + command output
-  6. Export to Excel (openpyxl) or CSV (stdlib fallback)
+  5. On command-runner failures (reachability / missing output), optionally force
+     inventory resync, wait, and retry those devices
+  6. Aggregate device metadata + command output
+  7. Export to Excel (openpyxl) or CSV (stdlib fallback)
 
 Examples:
   python run_commands.py "show version" "show inventory"
   python run_commands.py -c "show version" -c "show ip interface brief"
   python run_commands.py -f commands.txt -o my_export
+  python run_commands.py --no-retry
   python run_commands.py   # defaults: show version, show inventory
 """
 
@@ -20,6 +23,7 @@ import argparse
 import csv
 import json
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -27,7 +31,7 @@ import requests
 
 from auth import get_token
 from config import commands_url, verify_ssl
-from devices import _device_uuid, get_all_devices
+from devices import _device_uuid, get_all_devices, resync_devices
 from task_status import (
     download_and_parse_file,
     extract_file_id,
@@ -39,6 +43,25 @@ DEFAULT_COMMANDS = [
     "show version",
     "show inventory",
 ]
+
+BATCH_SIZE = 20
+DEFAULT_RESYNC_WAIT = 15.0
+
+# Failure text fragments that usually clear after inventory resync + wait
+RETRYABLE_FAILURE_HINTS = (
+    "not accessible",
+    "not accessib",  # misspellings / truncation
+    "ping reachable",
+    "ping unreach",
+    "unreachable",
+    "unable to connect",
+    "connection refused",
+    "timed out",
+    "timeout",
+    "device is busy",
+    "ncclient",
+    "netconf",
+)
 
 try:
     from openpyxl import Workbook
@@ -59,44 +82,340 @@ _PREFERRED_COLUMNS = [
 ]
 
 
-def run_commands(commands, device_uuids, token):
-    """
-    Submit CLI commands to Catalyst Center command-runner (async task).
-
-    Returns:
-        dict: API response including response.taskId
-    """
-    payload = json.dumps({
-        "commands": commands,
-        "deviceUuids": device_uuids,
-    })
-
-    headers = {
+def _auth_headers(token):
+    return {
         "Content-Type": "application/json",
         "Accept": "application/json",
         "X-Auth-Token": token,
     }
 
-    try:
-        response = requests.request(
-            "POST",
-            commands_url,
-            headers=headers,
-            data=payload,
-            verify=verify_ssl,
-        )
-        response.raise_for_status()
-        return json.loads(response.text)
-    except requests.exceptions.RequestException as e:
-        raise Exception(f"Failed to execute commands: {str(e)}")
+
+def _failure_text(record):
+    """Flatten FAILURE/ERROR maps into one lowercase string for matching."""
+    responses = record.get("commandResponses") or {}
+    parts = []
+    for key in ("FAILURE", "failure", "ERROR", "error"):
+        block = responses.get(key)
+        if isinstance(block, dict):
+            for cmd, msg in block.items():
+                parts.append(f"{cmd}: {msg}")
+        elif block:
+            parts.append(str(block))
+    return " ".join(parts).lower()
 
 
-def aggregate_device_data(all_parsed_data, all_devices):
+def _success_has_command(success, command):
+    """True if SUCCESS map appears to contain output for the requested command."""
+    if not isinstance(success, dict) or not command:
+        return False
+    needle = command.lower()
+    for key in success:
+        key_l = (key or "").lower()
+        if needle == key_l or needle in key_l or key_l in needle:
+            return True
+    return False
+
+
+def record_needs_retry(record, expected_commands=None):
     """
-    Join command-runner file records with inventory metadata.
+    True if a command-runner device record should be retried after resync.
+
+    Pure helper (no HTTP). Retries when:
+      - FAILURE text looks like reachability / accessibility issues, or
+      - any FAILURE block has content, or
+      - expected CLI outputs are missing from SUCCESS (when expected_commands given)
+    """
+    if not isinstance(record, dict):
+        return True
+
+    fail_text = _failure_text(record)
+    if fail_text and any(hint in fail_text for hint in RETRYABLE_FAILURE_HINTS):
+        return True
+
+    responses = record.get("commandResponses") or {}
+    failures = responses.get("FAILURE") or {}
+    if isinstance(failures, dict) and failures:
+        return True
+
+    if expected_commands:
+        success = responses.get("SUCCESS") or {}
+        for cmd in expected_commands:
+            if not _success_has_command(success, cmd):
+                return True
+    return False
+
+
+def find_retry_uuids(records, requested_uuids, expected_commands=None):
+    """
+    Device UUIDs that need resync + re-run (pure helper, no HTTP).
+
+    Includes failed records and UUIDs that never returned a result row.
+    """
+    by_uuid = {}
+    for record in records or []:
+        uid = record.get("deviceUuid")
+        if uid:
+            by_uuid[uid] = record
+
+    ordered = []
+    seen = set()
+    for uid in requested_uuids or []:
+        if uid in seen:
+            continue
+        if uid not in by_uuid or record_needs_retry(
+            by_uuid[uid], expected_commands=expected_commands
+        ):
+            seen.add(uid)
+            ordered.append(uid)
+    return ordered
+
+
+def merge_records(base_records, retry_records):
+    """Replace base rows with retry rows for the same deviceUuid (pure helper)."""
+    by_uuid = {}
+    for record in base_records or []:
+        uid = record.get("deviceUuid")
+        if uid:
+            by_uuid[uid] = record
+    for record in retry_records or []:
+        uid = record.get("deviceUuid")
+        if uid:
+            by_uuid[uid] = record
+    return list(by_uuid.values())
+
+
+def _post_command_runner(commands, device_uuids, token):
+    """
+    Single HTTP call: POST command-runner read-request for one UUID list.
+
+    Returns parsed JSON (includes response.taskId). Raises on request failure.
+    """
+    response = requests.request(
+        "POST",
+        commands_url,
+        headers=_auth_headers(token),
+        data=json.dumps({
+            "commands": commands,
+            "deviceUuids": list(device_uuids),
+        }),
+        verify=verify_ssl,
+    )
+    response.raise_for_status()
+    return json.loads(response.text)
+
+
+def _collect_task_file_records(task_id, token, timeout, poll_interval):
+    """Poll one task and download/parse its result file into device records."""
+    progress = wait_for_task(
+        task_id, token, timeout=timeout, poll_interval=poll_interval
+    )
+    if not progress:
+        return None
+    file_id = extract_file_id(progress)
+    if not file_id:
+        return None
+    return download_and_parse_file(file_id, token)
+
+
+def _resync_devices(token, device_uuids, force_sync, timeout, uuid_to_device):
+    """
+    Call inventory resync API (devices.resync_devices) and wait for its task.
+
+    Non-fatal on failure: prints a warning and returns so callers can still retry.
+    """
+    uuid_to_device = uuid_to_device or {}
+    names = [
+        (uuid_to_device.get(uid) or {}).get("hostname") or uid
+        for uid in device_uuids
+    ]
+    print(f"\n=== Inventory resync for {len(device_uuids)} device(s) ===")
+    for name in names:
+        print(f"  - {name}")
+
+    try:
+        sync_resp = resync_devices(token, device_uuids, force_sync=force_sync)
+        task_id = None
+        if isinstance(sync_resp, dict):
+            resp = sync_resp.get("response") or {}
+            if isinstance(resp, dict):
+                task_id = resp.get("taskId")
+        if task_id:
+            print(f"Resync taskId={task_id}; waiting for task...")
+            wait_for_task(task_id, token, timeout=timeout, poll_interval=2.0)
+        else:
+            print("Resync accepted (no taskId in response)")
+    except Exception as e:
+        print(f"WARNING: resync request failed: {e}")
+        print("Continuing with wait + command-runner retry anyway...")
+
+
+def run_commands(
+    commands,
+    device_uuids,
+    token,
+    batch_size=BATCH_SIZE,
+    timeout=180.0,
+    poll_interval=5.0,
+    max_retries=1,
+    resync_wait=DEFAULT_RESYNC_WAIT,
+    uuid_to_device=None,
+    force_sync=True,
+):
+    """
+    Run CLI commands via Catalyst Center command-runner (only entry for this API).
+
+    Flow:
+      1. Split device_uuids into batches of batch_size (API limit is typically 20)
+      2. Submit every batch without waiting (parallel work on the controller)
+      3. Poll each task, download/parse result files into per-device records
+      4. Optionally resync + re-run for devices that failed (max_retries rounds)
 
     Args:
-        all_parsed_data: List of parsed file payloads (each a list of records)
+        commands: CLI command strings
+        device_uuids: Device UUIDs to target
+        token: X-Auth-Token
+        batch_size: Max UUIDs per command-runner submit (default 20)
+        timeout: Per-task wait timeout (seconds)
+        poll_interval: Seconds between task polls while collecting results
+        max_retries: Resync+retry rounds after the first pass (0 disables)
+        resync_wait: Seconds to sleep after inventory resync before re-run
+        uuid_to_device: Optional {uuid: device_dict} for hostname logging
+        force_sync: forceSync query param on inventory resync
+
+    Returns:
+        list[dict]: Merged per-device command-runner records
+    """
+    if not device_uuids:
+        return []
+    if not commands:
+        raise ValueError("commands is required")
+
+    uuid_to_device = uuid_to_device or {}
+    pending = list(device_uuids)
+    records = []
+    pass_label = "initial"
+
+    for attempt in range(0, max_retries + 1):
+        if attempt > 0:
+            retry_uuids = find_retry_uuids(
+                records, device_uuids, expected_commands=commands
+            )
+            if not retry_uuids:
+                print("\nNo devices need command-runner retry.")
+                break
+            print(
+                f"\n=== Retry round {attempt}/{max_retries} "
+                f"({len(retry_uuids)} device(s)) ==="
+            )
+            _resync_devices(
+                token,
+                retry_uuids,
+                force_sync=force_sync,
+                timeout=timeout,
+                uuid_to_device=uuid_to_device,
+            )
+            print(
+                f"Waiting {resync_wait:.0f}s after resync "
+                "before re-running commands..."
+            )
+            time.sleep(resync_wait)
+            pending = retry_uuids
+            pass_label = f"retry {attempt}/{max_retries}"
+
+        total = (len(pending) + batch_size - 1) // batch_size
+        print(
+            f"\n=== Command-runner ({pass_label}): submitting {total} batch(es) "
+            f"({len(pending)} device(s)) ==="
+        )
+
+        submitted = []
+        for batch_num in range(total):
+            start = batch_num * batch_size
+            end = min(start + batch_size, len(pending))
+            batch = pending[start:end]
+            label = f"{batch_num + 1}/{total}"
+            print(f"Submitting batch {label} ({len(batch)} device(s))...")
+            try:
+                result = _post_command_runner(commands, batch, token)
+            except Exception as e:
+                print(f"Batch {label}: submit failed: {e}")
+                continue
+            task_id = (
+                (result.get("response") or {}).get("taskId")
+                if isinstance(result, dict)
+                else None
+            )
+            if not task_id:
+                print(f"Batch {label}: no taskId, skipping")
+                continue
+            print(f"Batch {label}: submitted taskId={task_id}")
+            submitted.append({
+                "batch_num": batch_num + 1,
+                "total": total,
+                "task_id": task_id,
+                "device_count": len(batch),
+            })
+
+        if not submitted:
+            print("No batches were submitted successfully")
+            if attempt == 0:
+                return []
+            continue
+
+        print(
+            f"\n=== Collecting results for {len(submitted)} "
+            f"submitted batch(es) ==="
+        )
+        pass_records = []
+        for job in submitted:
+            label = f"{job['batch_num']}/{job['total']}"
+            task_id = job["task_id"]
+            print(
+                f"\nCollecting batch {label} "
+                f"({job['device_count']} device(s), taskId={task_id})..."
+            )
+            parsed = _collect_task_file_records(
+                task_id, token, timeout=timeout, poll_interval=poll_interval
+            )
+            if not parsed:
+                print(f"Batch {label}: task failed, timed out, or no file")
+                continue
+            if isinstance(parsed, list):
+                pass_records.extend(parsed)
+                print(f"Batch {label}: got {len(parsed)} device record(s)")
+            else:
+                pass_records.append(parsed)
+                print(f"Batch {label}: got 1 device record")
+
+        if attempt == 0:
+            records = pass_records
+        else:
+            records = merge_records(records, pass_records)
+            still_bad = find_retry_uuids(
+                pass_records, pending, expected_commands=commands
+            )
+            if still_bad:
+                print(
+                    f"Still failing after retry round {attempt}: "
+                    f"{len(still_bad)} device(s)"
+                )
+            else:
+                print(f"All retried devices succeeded after round {attempt}.")
+                break
+
+        if max_retries <= 0:
+            break
+
+    return records
+
+
+def aggregate_device_data(records, all_devices):
+    """
+    Join command-runner records with inventory metadata.
+
+    Args:
+        records: Flat list of per-device command-runner records, or a list of
+            batch payloads (each a list of records) for backward compatibility
         all_devices: Full device dicts from the inventory API
 
     Returns:
@@ -108,34 +427,41 @@ def aggregate_device_data(all_parsed_data, all_devices):
         if uuid:
             device_lookup[uuid] = device
 
+    # Normalize: accept flat [record, ...] or nested [[record, ...], ...]
+    flat = []
+    if records and isinstance(records[0], dict) and "deviceUuid" in records[0]:
+        flat = records
+    else:
+        for batch_data in records or []:
+            if isinstance(batch_data, list):
+                flat.extend(batch_data)
+            elif isinstance(batch_data, dict):
+                flat.append(batch_data)
+
     rows = []
-    for batch_data in all_parsed_data:
-        if not isinstance(batch_data, list):
+    for record in flat:
+        if not isinstance(record, dict) or "deviceUuid" not in record:
             continue
 
-        for record in batch_data:
-            if not isinstance(record, dict) or "deviceUuid" not in record:
-                continue
+        uuid = record["deviceUuid"]
+        dev = device_lookup.get(uuid)
+        row = {"deviceUuid": uuid}
 
-            uuid = record["deviceUuid"]
-            dev = device_lookup.get(uuid)
-            row = {"deviceUuid": uuid}
+        if dev:
+            row.update({
+                "hostname": dev.get("hostname") or "",
+                "platformId": dev.get("platformId") or "",
+                "serialNumber": dev.get("serialNumber") or "",
+                "softwareVersion": dev.get("softwareVersion") or "",
+                "managementIpAddress": dev.get("managementIpAddress") or "",
+            })
 
-            if dev:
-                row.update({
-                    "hostname": dev.get("hostname") or "",
-                    "platformId": dev.get("platformId") or "",
-                    "serialNumber": dev.get("serialNumber") or "",
-                    "softwareVersion": dev.get("softwareVersion") or "",
-                    "managementIpAddress": dev.get("managementIpAddress") or "",
-                })
+        success = record.get("commandResponses", {}).get("SUCCESS", {}) or {}
+        for cmd, output in success.items():
+            col = f"{cmd}_response"
+            row[col] = output if isinstance(output, str) else str(output)
 
-            success = record.get("commandResponses", {}).get("SUCCESS", {}) or {}
-            for cmd, output in success.items():
-                col = f"{cmd}_response"
-                row[col] = output if isinstance(output, str) else str(output)
-
-            rows.append(row)
+        rows.append(row)
 
     return rows
 
@@ -280,6 +606,40 @@ def build_parser():
         metavar="NAME",
         help="Output base name without extension (default: dnac_inventory_TIMESTAMP)",
     )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=BATCH_SIZE,
+        help=f"Command-runner batch size (default: {BATCH_SIZE})",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=180.0,
+        help="Per-task wait timeout seconds (default: 180)",
+    )
+    parser.add_argument(
+        "--no-retry",
+        action="store_true",
+        help="Do not resync/retry devices that fail command-runner",
+    )
+    parser.add_argument(
+        "--resync-wait",
+        type=float,
+        default=DEFAULT_RESYNC_WAIT,
+        metavar="SECONDS",
+        help=(
+            "Seconds to wait after inventory resync before retry "
+            f"(default: {DEFAULT_RESYNC_WAIT:.0f})"
+        ),
+    )
+    parser.add_argument(
+        "--max-retries",
+        type=int,
+        default=1,
+        metavar="N",
+        help="How many resync+retry rounds after the first run (default: 1)",
+    )
     return parser
 
 
@@ -325,85 +685,36 @@ def main(argv=None):
         devices = get_all_devices(token)
         print(f"Found {len(devices)} device(s)")
 
-        batch_size = 20
-        total_batches = (len(devices) + batch_size - 1) // batch_size
-
-        # Phase 1: submit every batch without waiting for task completion.
-        # Catalyst Center runs command-runner jobs asynchronously; waiting
-        # per batch serializes work that can run in parallel on the controller.
-        submitted = []
-        print(f"\n=== Phase 1: submitting {total_batches} batch(es) ===")
-        for batch_num in range(total_batches):
-            start_idx = batch_num * batch_size
-            end_idx = min(start_idx + batch_size, len(devices))
-            device_batch = devices[start_idx:end_idx]
-            device_uuids = [u for u in (_device_uuid(d) for d in device_batch) if u]
-            batch_label = f"{batch_num + 1}/{total_batches}"
-
-            print(
-                f"Submitting batch {batch_label} "
-                f"({len(device_uuids)} device(s))..."
-            )
-
-            try:
-                result = run_commands(commands, device_uuids, token)
-            except Exception as e:
-                print(f"Batch {batch_label}: submit failed: {e}")
+        uuid_to_device = {}
+        device_uuids = []
+        for device in devices:
+            uid = _device_uuid(device)
+            if not uid:
                 continue
+            uuid_to_device[uid] = device
+            device_uuids.append(uid)
 
-            task_id = (
-                (result.get("response") or {}).get("taskId")
-                if isinstance(result, dict)
-                else None
-            )
-            if not task_id:
-                print(f"Batch {batch_label}: no taskId in response, skipping")
-                continue
-
-            print(f"Batch {batch_label}: submitted taskId={task_id}")
-            submitted.append({
-                "batch_num": batch_num + 1,
-                "total_batches": total_batches,
-                "task_id": task_id,
-                "device_count": len(device_uuids),
-            })
-
-        if not submitted:
-            print("No batches were submitted successfully")
+        if not device_uuids:
+            print("No devices with UUIDs found")
             return 1
 
-        # Phase 2: poll each submitted task, then download its result file.
-        print(
-            f"\n=== Phase 2: collecting results for {len(submitted)} "
-            f"submitted batch(es) ==="
+        max_retries = 0 if args.no_retry else args.max_retries
+        records = run_commands(
+            commands,
+            device_uuids,
+            token,
+            batch_size=args.batch_size,
+            timeout=args.timeout,
+            max_retries=max_retries,
+            resync_wait=args.resync_wait,
+            uuid_to_device=uuid_to_device,
         )
-        all_parsed = []
-        for job in submitted:
-            batch_label = f"{job['batch_num']}/{job['total_batches']}"
-            task_id = job["task_id"]
-            print(
-                f"\nCollecting batch {batch_label} "
-                f"({job['device_count']} device(s), taskId={task_id})..."
-            )
 
-            progress = wait_for_task(task_id, token, timeout=120.0, poll_interval=5.0)
-            if not progress:
-                print(f"Batch {batch_label}: task failed or timed out, skipping")
-                continue
+        if not records:
+            print("No command results collected")
+            return 1
 
-            file_id = extract_file_id(progress)
-            if not file_id:
-                print(f"Batch {batch_label}: no fileId in task progress, skipping")
-                continue
-
-            parsed = download_and_parse_file(file_id, token)
-            if parsed:
-                all_parsed.append(parsed)
-                print(f"Batch {batch_label}: results collected successfully")
-            else:
-                print(f"Batch {batch_label}: failed to download/parse results")
-
-        all_rows = aggregate_device_data(all_parsed, devices)
+        all_rows = aggregate_device_data(records, devices)
         print(f"\nAggregated {len(all_rows)} device result row(s)")
 
         if not all_rows:

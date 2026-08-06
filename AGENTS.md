@@ -11,11 +11,12 @@ Python utilities that call **Cisco Catalyst Center / DNA Center** APIs (auth tok
 | `config.py` | Env-based URLs, SSL verify, auth header; stdlib `.env` loader |
 | `auth.py` / `get_token.py` | Token acquisition |
 | `devices.py` | Paginated device UUID listing (`limit` max 500, offset 1-based) |
-| `run_commands.py` | CLI command batching (batches of 20) against poller API |
+| `run_commands.py` | Command-runner: batch submit, collect results, optional resync+retry; CLI export |
 | `task_status.py` | Task poll + result file download |
 | `sites.py` | Get/update site hierarchy (buildings) via Intent API 2.3.7.9 |
 | `update_buildings.py` | Mass-update building address/GPS from CSV (dry-run default) |
-| `check_cdp_isis.py` | Command-runner audit: CDP peers among -EN-/-IN-/-CP-/-BN-/-DS- switches must also have ISIS; resync+retry on CR failures |
+| `check_cdp_isis.py` | Command-runner audit: CDP peers among -EN-/-IN-/-CP-/-BN-/-DS-/-DP-/-DH- switches must also have ISIS |
+| `check_redundancy.py` | Role-aware uplink redundancy from CDP (EN/IN/CP/BN/DS; peer roles include DP/FR) |
 | `buildings.csv.example` | CSV column template for building corrections |
 | `mock_test.py` | Local monkeypatch script (no real HTTP) |
 | `tests/` | pytest suite with request mocks in `conftest.py` |

@@ -33,7 +33,8 @@ def test_main_executes_full_pipeline_and_exports(make_mock_requests, capsys, tmp
     make_mock_requests(total=45)  # 3 batches of 20/20/5 — enough without being huge
     monkeypatch.chdir(tmp_path)
 
-    rc = main(["show version", "show inventory", "-o", "test_export"])
+    # --no-retry keeps the mock path simple (no resync API in fixture)
+    rc = main(["show version", "show inventory", "-o", "test_export", "--no-retry"])
     captured = capsys.readouterr()
 
     assert rc == 0
@@ -41,9 +42,9 @@ def test_main_executes_full_pipeline_and_exports(make_mock_requests, capsys, tmp
     assert "show version" in captured.out
     assert "Found 45 device(s)" in captured.out
     # Submit all batches first, then collect — not wait-per-batch
-    assert "Phase 1: submitting 3 batch(es)" in captured.out
+    assert "submitting 3 batch(es)" in captured.out
     assert "Submitting batch 3/3" in captured.out
-    assert "Phase 2: collecting results for 3 submitted batch(es)" in captured.out
+    assert "Collecting results for 3 submitted batch(es)" in captured.out
     assert "Collecting batch 3/3" in captured.out
     assert "Aggregated 45 device result row(s)" in captured.out
     assert "Results written to" in captured.out

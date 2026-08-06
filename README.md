@@ -10,8 +10,9 @@ No Catalyst Center SDK and no `python-dotenv` — runtime is **`requests`** plus
 
 | Script | Purpose |
 |--------|---------|
-| `run_commands.py` | Run read-only CLI commands on all devices (batches of 20); submit-all then collect; export Excel/CSV |
-| `check_cdp_isis.py` | On hostnames with `-EN-`/`-IN-`/`-CP-`/`-BN-`/`-DS-`, flag CDP peers that lack matching ISIS; resync + retry on command-runner failures |
+| `run_commands.py` | Run read-only CLI commands on all devices (batches of 20); collect results; optional resync+retry; export Excel/CSV |
+| `check_cdp_isis.py` | On hostnames with `-EN-`/`-IN-`/`-CP-`/`-BN-`/`-DS-`/`-DP-`/`-DH-`, flag CDP peers that lack matching ISIS |
+| `check_redundancy.py` | Role-aware uplink redundancy from CDP (EN/IN/CP/BN/DS; min 2 uplinks by default) |
 | `update_buildings.py` | Mass-update building address / GPS from CSV (dry-run by default) |
 | `get_token.py` | Quick auth token check |
 | `mock_test.py` | Local dry-run of command-runner pipeline (monkeypatched HTTP) |
@@ -71,15 +72,35 @@ echo -n 'username:password' | base64
 python run_commands.py "show version" "show inventory"
 python run_commands.py -c "show ip interface brief" -o site_audit
 python run_commands.py -f commands.txt
+# resync + retry failed devices is on by default (shared with check_cdp_isis)
+python run_commands.py --no-retry
+python run_commands.py --resync-wait 20 --max-retries 2
 ```
 
 ### CDP vs ISIS audit
 
 ```bash
 python check_cdp_isis.py -o isis_gaps
-# resync + retry failed devices is on by default
+# resync + retry failed devices is on by default (same flags as run_commands)
 python check_cdp_isis.py --no-retry
 python check_cdp_isis.py --resync-wait 20 --max-retries 2
+```
+
+### Uplink redundancy audit
+
+Role-aware counts from CDP (markers always match dashed forms like `-EN-`):
+
+| Local role | Counts as **uplink** | Counts as **interconnect** |
+|------------|----------------------|----------------------------|
+| EN | EN (daisy-chain), IN, DP | — |
+| IN | BN | IN |
+| BN | FR | BN |
+| DS | IN, BN | — |
+| CP | BN, IN | — |
+
+```bash
+python check_redundancy.py -o fabric_redundancy
+python check_redundancy.py --min-uplinks 2 --no-retry
 ```
 
 ### Building address / GPS mass update
@@ -119,6 +140,7 @@ python mock_test.py
 auth.py / config.py / devices.py / task_status.py / sites.py
 run_commands.py
 check_cdp_isis.py
+check_redundancy.py
 update_buildings.py
 get_token.py / mock_test.py
 buildings.csv.example / .env.example

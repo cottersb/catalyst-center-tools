@@ -5,7 +5,7 @@ ISIS neighborship on those links.
 Scope
 -----
 Inventory hostnames containing any of (case-insensitive):
-  -EN-  -IN-  -CP-  -BN-  -DS-
+  -EN-  -IN-  -CP-  -BN-  -DS-  -DP-  -DH-
 
 Only CDP neighbors that also match that hostname pattern (or resolve to a
 scoped inventory device) are evaluated. Phones, APs, routers outside the set,
@@ -14,11 +14,11 @@ etc. are ignored.
 Method
 ------
 1. Fetch devices from Catalyst Center; filter by hostname markers.
-2. Command-runner (batched, submit-all then collect):
+2. Command-runner via run_commands helpers (batched submit-all then collect):
      - show cdp neighbors detail
      - show isis neighbors
-3. If command-runner fails (e.g. "not accessible" / "ping reachable"), force
-   inventory resync, wait ~15s, and retry those devices once.
+3. Optional resync+retry on command-runner failures is handled by
+   run_commands.run_commands (shared with run_commands.py CLI).
 4. Parse outputs; for each in-scope CDP adjacency, require an ISIS neighbor
    on the same local interface whose System Id matches the CDP peer.
 5. Write a review list of gaps (CSV + stdout summary).
@@ -27,7 +27,7 @@ Examples
 --------
   python check_cdp_isis.py
   python check_cdp_isis.py -o isis_gaps
-  python check_cdp_isis.py --markers EN,IN,CP,BN,DS
+  python check_cdp_isis.py --markers EN,IN,CP,BN,DS,DP,DH
   python check_cdp_isis.py --no-retry
 """
 
@@ -37,38 +37,22 @@ import argparse
 import csv
 import re
 import sys
-import time
 from datetime import datetime
 from pathlib import Path
 
 from auth import get_token
-from devices import _device_uuid, get_all_devices, resync_devices
-from run_commands import run_commands
-from task_status import download_and_parse_file, extract_file_id, wait_for_task
+from devices import _device_uuid, get_all_devices
+from run_commands import (
+    BATCH_SIZE,
+    DEFAULT_RESYNC_WAIT,
+    run_commands,
+)
 
-DEFAULT_MARKERS = ("-EN-", "-IN-", "-CP-", "-BN-", "-DS-")
+DEFAULT_MARKERS = ("-EN-", "-IN-", "-CP-", "-BN-", "-DS-", "-DP-", "-DH-")
 COMMANDS = [
     "show cdp neighbors detail",
     "show isis neighbors",
 ]
-BATCH_SIZE = 20
-DEFAULT_RESYNC_WAIT = 15.0
-
-# Failure text fragments that usually clear after inventory resync + wait
-RETRYABLE_FAILURE_HINTS = (
-    "not accessible",
-    "not accessib",  # misspellings / truncation
-    "ping reachable",
-    "ping unreach",
-    "unreachable",
-    "unable to connect",
-    "connection refused",
-    "timed out",
-    "timeout",
-    "device is busy",
-    "ncclient",
-    "netconf",
-)
 
 # Interface short-name map for comparing CDP vs ISIS interface fields
 _IFACE_PREFIXES = (
@@ -368,232 +352,6 @@ def find_command_output(outputs, *candidates):
     return None
 
 
-def submit_batches(commands, device_uuids, token, batch_size=BATCH_SIZE):
-    """Submit command-runner jobs for all UUIDs; return list of job dicts."""
-    total = (len(device_uuids) + batch_size - 1) // batch_size
-    submitted = []
-    print(f"\n=== Phase 1: submitting {total} batch(es) ({len(device_uuids)} device(s)) ===")
-    for batch_num in range(total):
-        start = batch_num * batch_size
-        end = min(start + batch_size, len(device_uuids))
-        batch = device_uuids[start:end]
-        label = f"{batch_num + 1}/{total}"
-        print(f"Submitting batch {label} ({len(batch)} device(s))...")
-        try:
-            result = run_commands(commands, batch, token)
-        except Exception as e:
-            print(f"Batch {label}: submit failed: {e}")
-            continue
-        task_id = (
-            (result.get("response") or {}).get("taskId")
-            if isinstance(result, dict)
-            else None
-        )
-        if not task_id:
-            print(f"Batch {label}: no taskId, skipping")
-            continue
-        print(f"Batch {label}: submitted taskId={task_id}")
-        submitted.append({
-            "batch_num": batch_num + 1,
-            "total": total,
-            "task_id": task_id,
-            "uuids": list(batch),
-        })
-    return submitted
-
-
-def collect_results(submitted, token, timeout=180.0, poll_interval=5.0):
-    """Poll all tasks and return list of per-device file records."""
-    print(f"\n=== Collecting {len(submitted)} batch task(s) ===")
-    records = []
-    for job in submitted:
-        label = f"{job['batch_num']}/{job['total']}"
-        task_id = job["task_id"]
-        print(f"\nCollecting batch {label} (taskId={task_id})...")
-        progress = wait_for_task(task_id, token, timeout=timeout, poll_interval=poll_interval)
-        if not progress:
-            print(f"Batch {label}: task failed or timed out")
-            continue
-        file_id = extract_file_id(progress)
-        if not file_id:
-            print(f"Batch {label}: no fileId in progress")
-            continue
-        parsed = download_and_parse_file(file_id, token)
-        if not parsed:
-            print(f"Batch {label}: download/parse failed")
-            continue
-        if isinstance(parsed, list):
-            records.extend(parsed)
-            print(f"Batch {label}: got {len(parsed)} device record(s)")
-        else:
-            records.append(parsed)
-            print(f"Batch {label}: got 1 device record")
-    return records
-
-
-def _failure_text(record):
-    """Flatten FAILURE map (and similar) into one lowercase string for matching."""
-    responses = record.get("commandResponses") or {}
-    parts = []
-    for key in ("FAILURE", "failure", "ERROR", "error"):
-        block = responses.get(key)
-        if isinstance(block, dict):
-            for cmd, msg in block.items():
-                parts.append(f"{cmd}: {msg}")
-        elif block:
-            parts.append(str(block))
-    return " ".join(parts).lower()
-
-
-def record_needs_retry(record):
-    """
-    True if command-runner results for this device should be retried after resync.
-
-    Retries when:
-      - FAILURE messages look like reachability / accessibility issues, or
-      - required CLI outputs are missing (often the same underlying problem)
-    """
-    if not isinstance(record, dict):
-        return True
-
-    fail_text = _failure_text(record)
-    if fail_text and any(hint in fail_text for hint in RETRYABLE_FAILURE_HINTS):
-        return True
-
-    # Explicit FAILURE block with any content → retry once (resync often helps)
-    responses = record.get("commandResponses") or {}
-    failures = responses.get("FAILURE") or {}
-    if isinstance(failures, dict) and failures:
-        return True
-
-    outputs = command_output_map(record)
-    cdp = find_command_output(
-        outputs,
-        "show cdp neighbors detail",
-        "show cdp neighbors",
-        "show cdp neighbor detail",
-    )
-    isis = find_command_output(
-        outputs,
-        "show isis neighbors",
-        "show isis neighbor",
-        "show isis neighbors detail",
-    )
-    if cdp is None or isis is None:
-        return True
-    return False
-
-
-def find_retry_uuids(records, requested_uuids):
-    """
-    Device UUIDs that need resync + re-run.
-
-    Includes records that failed, and UUIDs that were submitted but never
-    returned a result row.
-    """
-    by_uuid = {}
-    for record in records:
-        uid = record.get("deviceUuid")
-        if uid:
-            by_uuid[uid] = record
-
-    retry = []
-    for uid in requested_uuids:
-        if uid not in by_uuid:
-            retry.append(uid)
-            continue
-        if record_needs_retry(by_uuid[uid]):
-            retry.append(uid)
-    # de-dupe preserve order
-    seen = set()
-    ordered = []
-    for uid in retry:
-        if uid not in seen:
-            seen.add(uid)
-            ordered.append(uid)
-    return ordered
-
-
-def merge_records(base_records, retry_records):
-    """Replace base rows with retry rows for the same deviceUuid."""
-    by_uuid = {}
-    for record in base_records:
-        uid = record.get("deviceUuid")
-        if uid:
-            by_uuid[uid] = record
-    for record in retry_records:
-        uid = record.get("deviceUuid")
-        if uid:
-            by_uuid[uid] = record
-    return list(by_uuid.values())
-
-
-def run_command_runner(commands, device_uuids, token, batch_size, timeout):
-    """Submit all batches then collect results (no wait between submits)."""
-    if not device_uuids:
-        return []
-    submitted = submit_batches(commands, device_uuids, token, batch_size=batch_size)
-    if not submitted:
-        return []
-    return collect_results(submitted, token, timeout=timeout, poll_interval=5.0)
-
-
-def resync_and_retry(
-    device_uuids,
-    token,
-    uuid_to_device,
-    commands=COMMANDS,
-    batch_size=BATCH_SIZE,
-    timeout=180.0,
-    resync_wait=DEFAULT_RESYNC_WAIT,
-    force_sync=True,
-):
-    """
-    Force inventory resync, wait, re-run command-runner for the given UUIDs.
-
-    Returns new command-runner records for the retry set.
-    """
-    if not device_uuids:
-        return []
-
-    names = []
-    for uid in device_uuids:
-        dev = uuid_to_device.get(uid) or {}
-        names.append(dev.get("hostname") or uid)
-
-    print(f"\n=== Retry: inventory resync for {len(device_uuids)} device(s) ===")
-    for name in names:
-        print(f"  - {name}")
-
-    try:
-        sync_resp = resync_devices(token, device_uuids, force_sync=force_sync)
-        task_id = None
-        if isinstance(sync_resp, dict):
-            resp = sync_resp.get("response") or {}
-            if isinstance(resp, dict):
-                task_id = resp.get("taskId")
-        if task_id:
-            print(f"Resync taskId={task_id}; waiting for task...")
-            wait_for_task(task_id, token, timeout=timeout, poll_interval=2.0)
-        else:
-            print("Resync accepted (no taskId in response)")
-    except Exception as e:
-        print(f"WARNING: resync request failed: {e}")
-        print("Continuing with wait + command-runner retry anyway...")
-
-    print(f"Waiting {resync_wait:.0f}s after resync before re-running commands...")
-    time.sleep(resync_wait)
-
-    print(f"\n=== Retry: command-runner for {len(device_uuids)} device(s) ===")
-    return run_command_runner(
-        commands,
-        device_uuids,
-        token,
-        batch_size=batch_size,
-        timeout=timeout,
-    )
-
-
 def isis_match_for_cdp(cdp_nbr, isis_neighbors, scoped_norms, markers):
     """
     Return matching ISIS neighbor dict if CDP peer has ISIS on same local iface.
@@ -803,8 +561,9 @@ def parse_markers(text):
 def build_parser():
     p = argparse.ArgumentParser(
         description=(
-            "Find in-scope switches (-EN-/-IN-/-CP-/-BN-/-DS-) that have CDP "
-            "peers to each other but no matching ISIS neighbor on that link."
+            "Find in-scope switches (-EN-/-IN-/-CP-/-BN-/-DS-/-DP-/-DH-) that "
+            "have CDP peers to each other but no matching ISIS neighbor on "
+            "that link."
         ),
     )
     p.add_argument(
@@ -816,8 +575,11 @@ def build_parser():
     )
     p.add_argument(
         "--markers",
-        default="EN,IN,CP,BN,DS",
-        help="Hostname markers without requiring dashes (default: EN,IN,CP,BN,DS)",
+        default="EN,IN,CP,BN,DS,DP,DH",
+        help=(
+            "Hostname markers without requiring dashes "
+            "(default: EN,IN,CP,BN,DS,DP,DH)"
+        ),
     )
     p.add_argument(
         "--batch-size",
@@ -887,48 +649,17 @@ def main(argv=None):
 
         print(f"Running on {len(device_uuids)} device(s): {COMMANDS}")
 
-        print("\n=== Phase 1: initial command-runner pass ===")
-        records = run_command_runner(
+        max_retries = 0 if args.no_retry else args.max_retries
+        records = run_commands(
             COMMANDS,
             device_uuids,
             token,
             batch_size=args.batch_size,
             timeout=args.timeout,
+            max_retries=max_retries,
+            resync_wait=args.resync_wait,
+            uuid_to_device=uuid_to_device,
         )
-
-        # Optional: resync + retry devices that failed command-runner
-        if not args.no_retry and args.max_retries > 0:
-            for attempt in range(1, args.max_retries + 1):
-                retry_uuids = find_retry_uuids(records, device_uuids)
-                if not retry_uuids:
-                    print("\nNo devices need command-runner retry.")
-                    break
-
-                print(
-                    f"\n=== Phase 1b: retry round {attempt}/{args.max_retries} "
-                    f"({len(retry_uuids)} device(s)) ==="
-                )
-                retry_records = resync_and_retry(
-                    retry_uuids,
-                    token,
-                    uuid_to_device,
-                    commands=COMMANDS,
-                    batch_size=args.batch_size,
-                    timeout=args.timeout,
-                    resync_wait=args.resync_wait,
-                    force_sync=True,
-                )
-                records = merge_records(records, retry_records)
-
-                still_bad = find_retry_uuids(retry_records, retry_uuids)
-                if still_bad:
-                    print(
-                        f"Still failing after retry round {attempt}: "
-                        f"{len(still_bad)} device(s)"
-                    )
-                else:
-                    print(f"All retried devices succeeded after round {attempt}.")
-                    break
 
         if not records:
             print("No command results collected", file=sys.stderr)
