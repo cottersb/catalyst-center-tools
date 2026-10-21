@@ -12,7 +12,7 @@ Peer roles (seen on CDP; not necessarily audited as locals)
 
 Topology rules (what counts as an uplink vs interconnect)
 ---------------------------------------------------------
-  EN  uplinks → EN (daisy-chain), IN (normal), or DP
+  EN  uplinks → EN (daisy-chain), IN (normal), DP, or DS
   IN  uplinks → BN ; interconnects → IN
   BN  uplinks → FR ; interconnects → BN
   DS  uplinks → IN or BN
@@ -76,7 +76,7 @@ ROLE_MARKERS = {
 
 # Per local role: peer roles that count as uplinks
 UPLINK_PEER_ROLES = {
-    "EN": frozenset({"EN", "IN", "DP"}),
+    "EN": frozenset({"EN", "IN", "DP", "DS"}),
     "IN": frozenset({"BN"}),
     "BN": frozenset({"FR"}),
     "DS": frozenset({"IN", "BN"}),

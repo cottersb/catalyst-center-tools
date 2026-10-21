@@ -14,10 +14,11 @@ No Catalyst Center SDK and no `python-dotenv` — runtime is **`requests`** plus
 | `check_cdp_isis.py` | On hostnames with `-EN-`/`-IN-`/`-CP-`/`-BN-`/`-DS-`/`-DP-`/`-DH-`, flag CDP peers that lack matching ISIS |
 | `check_redundancy.py` | Role-aware uplink redundancy from CDP (EN/IN/CP/BN/DS; min 2 uplinks by default) |
 | `update_buildings.py` | Mass-update building address / GPS from CSV (dry-run by default) |
+| `power_report.py` | Built-in PoE report to Excel, plus switch model and PSU columns |
 | `get_token.py` | Quick auth token check |
 | `mock_test.py` | Local dry-run of command-runner pipeline (monkeypatched HTTP) |
 
-Supporting modules: `auth.py`, `config.py`, `devices.py`, `task_status.py`, `sites.py`.
+Supporting modules: `auth.py`, `config.py`, `devices.py`, `device_power.py`, `task_status.py`, `sites.py`.
 
 ## Requirements
 
@@ -51,11 +52,12 @@ cp .env.example .env
 | `CATALYST_IP` | Controller hostname or IP |
 | `CATALYST_PORT` | Port (default `443`) |
 | `CATALYST_AUTH_HEADER` | Full `Authorization` value, e.g. `Basic <base64>` |
-| `CATALYST_VERIFY_SSL` | `true` / `false` (lab often `false`) |
+| `CATALYST_VERIFY_SSL` | `true` / `false` (default `false`; use `false` when connecting by IP with a cert issued for an FQDN) |
+| `CATALYST_SUPPRESS_INSECURE_SSL_WARNING` | `true` / `false` (default `true`; silences urllib3 “Unverified HTTPS request” warnings when verify is off. Set `false` to show them) |
 
 - **`.env` is gitignored** — never commit real credentials.
-- Process environment overrides `.env` (stdlib loader in `config.py`).
-- CI and container installs can inject the same vars without a file.
+- A key in `.env` overrides the process environment (stdlib loader in `config.py`). Each run prints `Catalyst Center: <ip>`.
+- CI and container installs can inject the same vars without a file. A variable is taken from the environment only when `.env` does not set it.
 
 Create the Basic header:
 
@@ -92,7 +94,7 @@ Role-aware counts from CDP (markers always match dashed forms like `-EN-`):
 
 | Local role | Counts as **uplink** | Counts as **interconnect** |
 |------------|----------------------|----------------------------|
-| EN | EN (daisy-chain), IN, DP | — |
+| EN | EN (daisy-chain), IN, DP, DS | — |
 | IN | BN | IN |
 | BN | FR | BN |
 | DS | IN, BN | — |
@@ -102,6 +104,18 @@ Role-aware counts from CDP (markers always match dashed forms like `-EN-`):
 python check_redundancy.py -o fabric_redundancy
 python check_redundancy.py --min-uplinks 2 --no-retry
 ```
+
+### Switch model, PSU, and PoE
+
+Runs the built-in Network Devices / PoE report, waits for it to finish, and writes Excel. The report location defaults to **Global**; pass `--site` to use another site. **Power Remaining** (budget minus consumed) is inserted after **Power Usage(%)**. Model is inventory `platformId`, joined on management IP, then hostname. A stack is `2 x C9300-48P` with one line per model. PSUs come from the equipment API. `psu_slots` counts every bay, including `notPresent`. `psu_count` counts installed supplies only. `psu_pid` is `2 x PWR-C1-715WAC`, one PID per line, installed supplies only. `psus` is `name|pid|serial|state`, one bay per line, ordered by switch number then supply slot (Switch 1 before Switch 2, slot A before B). Power Remaining is power budget minus power consumed. When the consumed column is absent, it is the budget times the unused Power Usage(%) percent.
+
+```bash
+python power_report.py
+python power_report.py --site "Global/Area/Building"
+python power_report.py -o site_power
+```
+
+Writes `.xlsx` only (`openpyxl` required). Columns whose values are numbers only are stored as numbers, so Excel sorts 1000 after 99. Inventory and switch PSU reads run while the report generates. A device with no PowerSupply equipment keeps its row and sets `psu_error`. The created report is deleted after a successful download. A failed download leaves the report in place.
 
 ### Building address / GPS mass update
 
@@ -132,15 +146,17 @@ python mock_test.py
 - Prefer dry-run / mocks before production runs.
 - `update_buildings.py` does **not** write unless you pass `--commit`.
 - `run_commands.py` / `check_cdp_isis.py` use **read-only** CLI (`command runner`); resync is inventory-only.
+- `power_report.py` creates a downloadable PoE report (Global unless `--site` is set), reads inventory and power-supply equipment, and writes Excel. It does not run CLI or resync.
 - Live scripts can touch many devices — confirm scope before running.
 
 ## Project layout
 
 ```text
-auth.py / config.py / devices.py / task_status.py / sites.py
+auth.py / config.py / devices.py / device_power.py / task_status.py / sites.py
 run_commands.py
 check_cdp_isis.py
 check_redundancy.py
+power_report.py
 update_buildings.py
 get_token.py / mock_test.py
 buildings.csv.example / .env.example

@@ -19,19 +19,21 @@ def test_classify_role_requires_dashed_markers():
     assert classify_role("ACCESS-SW-01") is None
 
 
-def test_en_uplinks_include_daisy_chain_in_and_dp():
+def test_en_uplinks_include_daisy_chain_in_dp_and_ds():
     cdp = [
         {"neighbor": "SITE-EN-02", "local_interface": "Gi1/0/1", "remote_interface": "Gi1/0/2"},
         {"neighbor": "SITE-IN-01", "local_interface": "Te1/1/1", "remote_interface": "Te1/1/1"},
         {"neighbor": "SITE-DP-01", "local_interface": "Te1/1/2", "remote_interface": "Te1/0/1"},
+        {"neighbor": "SITE-DS-01", "local_interface": "Te1/1/3", "remote_interface": "Te1/0/1"},
         {"neighbor": "ap-3800.lab.local", "local_interface": "Gi1/0/10", "remote_interface": "Gi0"},
     ]
     buckets = classify_cdp_links(cdp, "EN")
-    assert len(buckets["uplinks"]) == 3
+    assert len(buckets["uplinks"]) == 4
     assert {u["neighbor"] for u in buckets["uplinks"]} == {
         "SITE-EN-02",
         "SITE-IN-01",
         "SITE-DP-01",
+        "SITE-DS-01",
     }
     assert buckets["interconnects"] == []
     assert len(buckets["unknown"]) == 1
