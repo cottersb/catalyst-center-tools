@@ -16,6 +16,9 @@ def get_token(controller=None):
     """
     Generate and return an authentication token from Cisco DNA Center.
 
+    The token is returned, never printed or logged, and error messages carry
+    only the request error, not the token or the Authorization header.
+
     After login the controller's release is read once (unless the controller
     sets CATALYST_API_VERSION) so later calls use that release's endpoints.
 
@@ -45,7 +48,6 @@ def get_token(controller=None):
         )
         response.raise_for_status()
         token = catalyst_shapes.token_from_body(json.loads(response.text))
-        print(token)
         catalyst_versions.detect_version(controller, token)
         return token
     except requests.exceptions.RequestException as e:
