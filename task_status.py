@@ -8,6 +8,8 @@ import time
 
 import requests
 
+import catalyst_endpoints
+import catalyst_shapes
 import config
 
 
@@ -17,6 +19,16 @@ def _auth_headers(token):
         "Accept": "application/json",
         "X-Auth-Token": token,
     }
+
+
+def _get_task(controller, task_id, headers):
+    """GET the task on whichever path this release serves. Returns (response, variant)."""
+    return catalyst_endpoints.call_variants(
+        controller,
+        "task",
+        lambda url, variant: requests.get(url, headers=headers, verify=controller.verify_ssl),
+        task_id=task_id,
+    )
 
 
 def get_task_by_id(task_id, token, max_retries=30, poll_interval=1, max_interval=30, controller=None):
@@ -38,18 +50,15 @@ def get_task_by_id(task_id, token, max_retries=30, poll_interval=1, max_interval
     """
     controller = config.resolve_controller(controller)
     headers = _auth_headers(token)
-    task_url = f"{controller.task_base_url}/{task_id}"
 
     for attempt in range(max_retries):
         try:
-            response = requests.get(
-                task_url,
-                headers=headers,
-                verify=controller.verify_ssl,
-            )
+            response, variant = _get_task(controller, task_id, headers)
             response.raise_for_status()
             task_data = response.json()
-            task_obj = task_data.get("response", {})
+            task_obj = catalyst_shapes.normalize_task(
+                task_data.get("response", {}), variant.shape
+            )
 
             # Complete when endTime is present
             if "endTime" in task_obj:
@@ -81,18 +90,15 @@ def wait_for_task(task_id, token, timeout=120.0, poll_interval=5.0, controller=N
     """
     controller = config.resolve_controller(controller)
     headers = _auth_headers(token)
-    task_url = f"{controller.task_base_url}/{task_id}"
     start = time.monotonic()
 
     while time.monotonic() - start < timeout:
         try:
-            response = requests.get(
-                task_url,
-                headers=headers,
-                verify=controller.verify_ssl,
-            )
+            response, variant = _get_task(controller, task_id, headers)
             response.raise_for_status()
-            task_obj = response.json().get("response", {})
+            task_obj = catalyst_shapes.normalize_task(
+                response.json().get("response", {}), variant.shape
+            )
 
             if task_obj.get("isError", False):
                 print(
@@ -128,7 +134,7 @@ def extract_file_id(progress):
             return progress.get("fileId")
         return json.loads(progress).get("fileId")
     except (json.JSONDecodeError, AttributeError, TypeError):
-        return None
+        return catalyst_shapes.file_id_from_text(progress)
 
 
 def download_task_results(file_id, token, controller=None):
@@ -147,13 +153,15 @@ def download_task_results(file_id, token, controller=None):
     """
     controller = config.resolve_controller(controller)
     headers = _auth_headers(token)
-    file_url = f"{controller.file_base_url}/{file_id}"
 
     try:
-        response = requests.get(
-            file_url,
-            headers=headers,
-            verify=controller.verify_ssl,
+        response, _variant = catalyst_endpoints.call_variants(
+            controller,
+            "file",
+            lambda url, variant: requests.get(
+                url, headers=headers, verify=controller.verify_ssl
+            ),
+            file_id=file_id,
         )
         response.raise_for_status()
         try:

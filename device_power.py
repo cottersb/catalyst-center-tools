@@ -1,7 +1,7 @@
 """
 PoE report plus switch model and PSU identity from Catalyst Center.
 
-Read-only Intent API (2.3.7.9 style):
+Read-only Intent API (same paths on 2.3.7.9 through 3.2.3):
 
   POST /dna/intent/api/v1/data/reports
       Built-in Network Devices / PoE report, downloaded as CSV.
@@ -368,7 +368,7 @@ def get_equipment(token, device_id, equipment_type="PowerSupply", controller=Non
     if not device_id:
         raise Exception("device_id is required to list equipment")
 
-    url = f"{controller.devices_url}/{device_id}/equipment"
+    url = controller.endpoint("device_equipment", device_id=device_id)
     response = _request(
         "GET",
         url,
@@ -439,7 +439,7 @@ def find_poe_view(token, controller=None):
         raise Exception("Network Devices view group has no id")
 
     views_payload = _get_json(
-        f"{controller.view_groups_url}/{group_id}",
+        controller.endpoint("report_view_group", group_id=group_id),
         token,
         "list views in Network Devices",
         controller,
@@ -455,7 +455,7 @@ def find_poe_view(token, controller=None):
         raise Exception("PoE view has no id")
 
     details = _unwrap(_get_json(
-        f"{controller.view_groups_url}/{group_id}/views/{view_id}",
+        controller.endpoint("report_view", group_id=group_id, view_id=view_id),
         token,
         "get PoE view details",
         controller,
@@ -702,7 +702,7 @@ def wait_for_execution(token, report_id, timeout, controller=None):
     """
     controller = config.resolve_controller(controller)
     deadline = time.monotonic() + timeout
-    url = f"{controller.reports_url}/{report_id}/executions"
+    url = controller.endpoint("report_executions", report_id=report_id)
     last = "not started"
     while True:
         data = _get_json(url, token, "list PoE report executions", controller)
@@ -773,7 +773,9 @@ def download_report_csv(token, report_id, execution_id, controller=None):
     with HTTP 406. One retry uses */* and drops Content-Type.
     """
     controller = config.resolve_controller(controller)
-    url = f"{controller.reports_url}/{report_id}/executions/{execution_id}"
+    url = controller.endpoint(
+        "report_execution", report_id=report_id, execution_id=execution_id
+    )
     response = _request(
         "GET", url, token, controller=controller, headers={"Accept": "application/json"}
     )
@@ -793,7 +795,7 @@ def download_report_csv(token, report_id, execution_id, controller=None):
 def delete_report(token, report_id, controller=None):
     """Delete a one-shot report configuration. Raises on HTTP failure."""
     controller = config.resolve_controller(controller)
-    url = f"{controller.reports_url}/{report_id}"
+    url = controller.endpoint("report", report_id=report_id)
     response = _request("DELETE", url, token, controller=controller)
     if response.status_code in (200, 202, 204):
         return

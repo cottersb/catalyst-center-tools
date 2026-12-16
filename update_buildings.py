@@ -1,5 +1,5 @@
 """
-Mass-update Catalyst Center buildings (address + GPS) via Intent API 2.3.7.9.
+Mass-update Catalyst Center buildings (address + GPS) via the Intent API (2.3.7.9 through 3.2.3).
 
 Workflow
 --------
@@ -312,7 +312,7 @@ def apply_updates(path, token, commit=False, skip_unchanged=True, wait_tasks=Tru
 
 def build_parser():
     parser = argparse.ArgumentParser(
-        description="Export or mass-update Catalyst Center building address/GPS (API 2.3.7.9).",
+        description="Export or mass-update Catalyst Center building address/GPS (Catalyst Center 2.3.7.9 through 3.2.3).",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

@@ -12,6 +12,10 @@ secrets without a file.
 
 More than one controller lives in `controllers.env` (also gitignored). Each
 block is one location. Tools then take `--controller NAME` or `--all`.
+
+Each controller can set `CATALYST_API_VERSION` (for example `3.1.6`) to pin the
+release the tools assume. Left empty or `auto`, the release is read from the
+controller after login. See catalyst_versions.py and catalyst_endpoints.py.
 """
 
 import base64
@@ -19,6 +23,9 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+import catalyst_endpoints
+import catalyst_versions
 
 
 class ControllerConfigError(Exception):
@@ -122,57 +129,72 @@ def _split_blocks(text):
 
 @dataclass(frozen=True)
 class Controller:
-    """One Catalyst Center: host, credentials, and the Intent API URLs."""
+    """
+    One Catalyst Center: host, credentials, and the API URLs for its release.
+
+    api_version is the optional CATALYST_API_VERSION override. Empty means the
+    release is detected after login (see auth.get_token).
+    """
 
     name: str
     ip: str
     port: int
     auth_header: str
     verify_ssl: bool
+    api_version: str = ""
 
     @property
     def base_url(self):
         return f"https://{self.ip}:{self.port}"
 
     @property
+    def version(self):
+        """ApiVersion in effect: override, detected release, or the baseline."""
+        return catalyst_versions.get_api_version(self)
+
+    def endpoint(self, operation, **path_params):
+        """URL of an API operation for this controller's release."""
+        return catalyst_endpoints.endpoint_url(self, operation, **path_params)
+
+    @property
     def auth_url(self):
-        return f"{self.base_url}/dna/system/api/v1/auth/token"
+        return self.endpoint("auth_token")
 
     @property
     def devices_url(self):
-        return f"{self.base_url}/dna/intent/api/v1/network-device"
+        return self.endpoint("network_devices")
 
     @property
     def modules_url(self):
-        return f"{self.devices_url}/module"
+        return self.endpoint("device_modules")
 
     @property
     def devices_sync_url(self):
-        return f"{self.base_url}/dna/intent/api/v1/network-device/sync"
+        return self.endpoint("network_device_sync")
 
     @property
     def commands_url(self):
-        return f"{self.base_url}/dna/intent/api/v1/network-device-poller/cli/read-request"
+        return self.endpoint("command_runner_read")
 
     @property
     def sites_url(self):
-        return f"{self.base_url}/dna/intent/api/v1/site"
+        return self.endpoint("sites")
 
     @property
     def view_groups_url(self):
-        return f"{self.base_url}/dna/intent/api/v1/data/view-groups"
+        return self.endpoint("report_view_groups")
 
     @property
     def reports_url(self):
-        return f"{self.base_url}/dna/intent/api/v1/data/reports"
+        return self.endpoint("reports")
 
     @property
     def task_base_url(self):
-        return f"{self.base_url}/api/v1/task"
+        return self.endpoint("task", task_id="").rstrip("/")
 
     @property
     def file_base_url(self):
-        return f"{self.base_url}/api/v1/file"
+        return self.endpoint("file", file_id="").rstrip("/")
 
 
 def _auth_header_from_mapping(data):
@@ -202,6 +224,16 @@ def _missing_credential_field(data):
     if has_password and not username:
         return "CATALYST_USERNAME"
     return "CATALYST_AUTH_HEADER or CATALYST_USERNAME and CATALYST_PASSWORD"
+
+
+def _api_version_value(data, label):
+    """Normalized CATALYST_API_VERSION from a block or the environment ("" = detect)."""
+    try:
+        return catalyst_versions.normalize_override(data.get("CATALYST_API_VERSION"))
+    except ValueError:
+        raise ControllerConfigError(
+            f"{label}: invalid CATALYST_API_VERSION (use a release such as 3.1.6, or auto)"
+        )
 
 
 def _label_for(data, index):
@@ -272,12 +304,14 @@ def controllers_from_text(text):
             raise ControllerConfigError(f"{name}: missing {missing}")
 
         verify_ssl = _bool_value(data.get("CATALYST_VERIFY_SSL"), default=False)
+        api_version = _api_version_value(data, name)
         controllers.append(Controller(
             name=name,
             ip=ip,
             port=port,
             auth_header=header,
             verify_ssl=verify_ssl,
+            api_version=api_version,
         ))
     return controllers
 
@@ -301,6 +335,9 @@ def controller_from_environ():
         port=port,
         auth_header=_auth_header_from_mapping(data),
         verify_ssl=_env_bool("CATALYST_VERIFY_SSL", "false"),
+        api_version=_api_version_value(
+            {"CATALYST_API_VERSION": os.getenv("CATALYST_API_VERSION")}, name
+        ),
     )
 
 

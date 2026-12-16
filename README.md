@@ -2,7 +2,7 @@
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-Command-line utilities for the Cisco Catalyst Center (DNA Center) Intent API (2.3.7.x style).
+Command-line utilities for the Cisco Catalyst Center (DNA Center) Intent API. Supported releases: **2.3.7.9, 2.3.7.11, 3.1.6 and 3.2.3** (see [Supported versions](#supported-versions)).
 
 Runtime dependencies are `requests` and `openpyxl`, plus the standard library. Unit tests and `mock_test.py` run locally without a controller.
 
@@ -19,7 +19,7 @@ Runtime dependencies are `requests` and `openpyxl`, plus the standard library. U
 | `cct-get-token` | `get_token.py` | Check that authentication works |
 | | `mock_test.py` | Local dry run of the command-runner pipeline with mocked HTTP |
 
-Supporting modules: `auth.py`, `config.py`, `devices.py`, `device_power.py`, `task_status.py`, `sites.py`.
+Supporting modules: `auth.py`, `config.py`, `devices.py`, `device_power.py`, `task_status.py`, `sites.py`, and the version layer `catalyst_versions.py`, `catalyst_endpoints.py`, `catalyst_shapes.py`.
 
 ## Install
 
@@ -58,6 +58,7 @@ CATALYST_VERIFY_SSL=true
 | `CATALYST_PORT` | Port (default `443`) |
 | `CATALYST_AUTH_HEADER` | Full `Authorization` value, e.g. `Basic <base64>`. Used as-is when set |
 | `CATALYST_USERNAME` / `CATALYST_PASSWORD` | Used to build a Basic header when `CATALYST_AUTH_HEADER` is not set |
+| `CATALYST_API_VERSION` | Release to assume, e.g. `3.1.6`. Empty or `auto` (default) reads it from the controller after login |
 | `CATALYST_VERIFY_SSL` | `true` / `false` (default `false`) |
 | `CATALYST_SUPPRESS_INSECURE_SSL_WARNING` | `true` / `false` (default `true`); hides urllib3 warnings when verification is off |
 | `CATALYST_CONTROLLERS_FILE` | Optional path to a controllers file (see below) |
@@ -68,11 +69,19 @@ Notes:
 - A key in `.env` overrides the same variable in the process environment. Variables the file does not set still come from the environment, so CI can inject them.
 - To build the header yourself: `echo -n 'username:password' | base64`, then `CATALYST_AUTH_HEADER="Basic <output>"`.
 
+### Supported versions
+
+The tools run unchanged against Catalyst Center **2.3.7.9, 2.3.7.11, 3.1.6 and 3.2.3**. After login the release is read once from the controller and the matching endpoints are used. Set `CATALYST_API_VERSION` (in `.env`, or per block in `controllers.env`) to pin it, for example when the release lookup is blocked. If the lookup fails and nothing is pinned, the tools behave as on 2.3.7.9 and print a warning.
+
+A path that answers 404, 405, 410 or 501 is retried on its documented alternate, and the one that works is remembered for that controller. A release that is not in the list above still runs, with a warning, on the nearest documented behaviour.
+
+Compatibility matrix, what was verified, and how to add a release or endpoint: [docs/api-compatibility.md](docs/api-compatibility.md).
+
 ### Several controllers
 
 Copy `controllers.env.example` to `controllers.env`. A blank line separates blocks. Each block has `NAME`, `CATALYST_IP`, and either `CATALYST_AUTH_HEADER` or `CATALYST_USERNAME` plus `CATALYST_PASSWORD`. When this file exists it is the full list; the host in `.env` is not also used.
 
-With one block, commands run as usual. With more than one, pass `--controller NAME` (repeatable) or `--all`; otherwise the tool exits before login and lists the names. When more than one location runs, output files are prefixed with the block's `NAME`. A failed login is reported for that location and the rest still run. `update_buildings.py` takes a single `--controller NAME` and has no `--all`.
+With one block, commands run as usual. With more than one, pass `--controller NAME` (repeatable) or `--all`; otherwise the tool exits before login and lists the names. When more than one location runs, output files are prefixed with the block's `NAME`. Each block may set its own `CATALYST_API_VERSION`, so locations on different releases can run in one command. A failed login is reported for that location and the rest still run. `update_buildings.py` takes a single `--controller NAME` and has no `--all`.
 
 ```bash
 python check_cdp_isis.py --all -o report
@@ -138,7 +147,7 @@ pytest -q
 python mock_test.py
 ```
 
-Tests use HTTP mocks and need no controller, `.env` or `controllers.env`.
+Tests use HTTP mocks and need no controller, `.env` or `controllers.env`. Version tests simulate each supported release's path set; they do not replace a run against a live controller.
 
 ## Safety
 

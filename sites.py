@@ -1,9 +1,14 @@
 """
-Site hierarchy helpers for Cisco Catalyst Center (Intent API 2.3.7.9).
+Site hierarchy helpers for Cisco Catalyst Center (Intent API).
 
-Uses:
+Uses, on every supported release:
   GET  /dna/intent/api/v1/site          (getSite)
   PUT  /dna/intent/api/v1/site/{siteId} (updateSite)
+
+When a release does not serve those paths, the alternates in
+catalyst_endpoints are used and their bodies are converted to the same shape:
+  GET  /dna/intent/api/v1/sites             plus GET /dna/intent/api/v2/buildings/{id}
+  PUT  /dna/intent/api/v2/buildings/{id}
 
 Docs:
   https://developer.cisco.com/docs/catalyst-center/2-3-7-9/get-site/
@@ -14,10 +19,12 @@ import json
 
 import requests
 
+import catalyst_endpoints
+import catalyst_shapes
 import config
 
 # Site list pagination (offset is 1-based, same family of Intent APIs)
-max_limit = 500
+max_limit = catalyst_endpoints.PAGE_LIMIT
 
 
 def _auth_headers(token, extra=None):
@@ -114,20 +121,16 @@ def get_sites(token, site_type=None, name=None, site_id=None, controller=None):
     sites = []
 
     while True:
-        params = {"offset": offset, "limit": limit}
-        if site_type:
-            params["type"] = site_type
-        if name:
-            params["name"] = name
-        if site_id:
-            params["siteId"] = site_id
-
         try:
-            response = requests.get(
-                controller.sites_url,
-                headers=headers,
-                params=params,
-                verify=controller.verify_ssl,
+            response, variant = catalyst_endpoints.call_variants(
+                controller,
+                "sites",
+                lambda url, variant: requests.get(
+                    url,
+                    headers=headers,
+                    params=_list_params(variant, offset, limit, site_type, name, site_id),
+                    verify=controller.verify_ssl,
+                ),
             )
             response.raise_for_status()
             data = response.json()
@@ -141,6 +144,9 @@ def get_sites(token, site_type=None, name=None, site_id=None, controller=None):
             # Some responses wrap a single site
             items = [items] if items else []
 
+        items = [catalyst_shapes.normalize_site(item, variant.shape) for item in items]
+        if variant.shape == "sites_v1" and site_id:
+            items = [item for item in items if item.get("id") == site_id]
         sites.extend(items)
         print(f"Fetched {len(items)} site(s) (offset={offset}, type={site_type or 'any'})")
 
@@ -148,7 +154,56 @@ def get_sites(token, site_type=None, name=None, site_id=None, controller=None):
             break
         offset += limit
 
+    if variant.shape == "sites_v1" and site_type in (None, "building"):
+        _add_building_locations(token, sites, controller)
     return sites
+
+
+def _list_params(variant, offset, limit, site_type, name, site_id):
+    params = {"offset": offset, "limit": limit}
+    if site_type:
+        params["type"] = site_type
+    if variant.shape == "sites_v1":
+        if name:
+            params["nameHierarchy"] = name
+        return params
+    if name:
+        params["name"] = name
+    if site_id:
+        params["siteId"] = site_id
+    return params
+
+
+def _add_building_locations(token, sites, controller):
+    """
+    Give site-design list records the Location block the v1 site API returns.
+
+    The list carries names and ids only; address and coordinates come from the
+    building record.
+    """
+    for site in sites:
+        if site.get("type") != "building" or not site.get("id"):
+            continue
+        building = get_building(token, site["id"], controller=controller)
+        site["additionalInfo"] = catalyst_shapes.location_info(building)
+
+
+def get_building(token, site_id, controller=None):
+    """One building record (GET /dna/intent/api/v2/buildings/{id}), unwrapped."""
+    controller = config.resolve_controller(controller)
+    try:
+        response = requests.get(
+            controller.endpoint("building", site_id=site_id),
+            headers=_auth_headers(token),
+            verify=controller.verify_ssl,
+        )
+        response.raise_for_status()
+        building = catalyst_shapes.unwrap(response.json())
+    except requests.exceptions.RequestException as e:
+        raise Exception(f"Failed to fetch building {site_id}: {e}")
+    except ValueError as e:
+        raise Exception(f"Failed to parse building {site_id}: {e}")
+    return building if isinstance(building, dict) else {}
 
 
 def get_buildings(token, controller=None):
@@ -199,6 +254,11 @@ def update_building(token, site_id, payload, run_sync=True, timeout=60, controll
     """
     PUT /dna/intent/api/v1/site/{siteId}
 
+    Falls back to PUT /dna/intent/api/v2/buildings/{id} when the release does
+    not serve the v1 path. The payload is always the v1 body from
+    build_update_payload; the fallback converts it and keeps the building's
+    current parent.
+
     Args:
         token: X-Auth-Token
         site_id: Building site UUID
@@ -210,7 +270,6 @@ def update_building(token, site_id, payload, run_sync=True, timeout=60, controll
         dict: Parsed JSON body from the API
     """
     controller = config.resolve_controller(controller)
-    url = f"{controller.sites_url}/{site_id}"
     extra = {
         # Required by the OpenAPI for this operation
         "__persistbapioutput": "true",
@@ -219,14 +278,25 @@ def update_building(token, site_id, payload, run_sync=True, timeout=60, controll
         extra["__runsync"] = "true"
         extra["__timeout"] = str(timeout)
 
-    headers = _auth_headers(token, extra=extra)
-
-    try:
-        response = requests.put(
+    def put(url, variant):
+        if variant.shape == "buildings_v2":
+            parent_id = get_building(token, site_id, controller=controller).get("parentId")
+            return requests.put(
+                url,
+                headers=_auth_headers(token),
+                data=json.dumps(catalyst_shapes.building_v2_body(payload, parent_id)),
+                verify=controller.verify_ssl,
+            )
+        return requests.put(
             url,
-            headers=headers,
+            headers=_auth_headers(token, extra=extra),
             data=json.dumps(payload),
             verify=controller.verify_ssl,
+        )
+
+    try:
+        response, _variant = catalyst_endpoints.call_variants(
+            controller, "site_update", put, site_id=site_id
         )
         response.raise_for_status()
         if not response.text:

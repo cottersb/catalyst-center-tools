@@ -10,6 +10,36 @@ os.environ["CATALYST_CONTROLLERS_FILE"] = (
 import pytest
 import requests
 
+import catalyst_endpoints
+import catalyst_versions
+
+
+_REAL_DETECT_VERSION = catalyst_versions.detect_version
+
+
+@pytest.fixture(autouse=True)
+def isolated_version_state(monkeypatch):
+    """
+    No live release lookup in tests, and no version state shared between them.
+
+    Tests of detection call catalyst_versions.detect_version through
+    real_detect_version, with their own HTTP mocks.
+    """
+    catalyst_versions.clear_detected()
+    catalyst_endpoints.reset_preferences()
+    monkeypatch.setattr(
+        catalyst_versions, "detect_version", lambda controller, token: None
+    )
+    yield
+    catalyst_versions.clear_detected()
+    catalyst_endpoints.reset_preferences()
+
+
+@pytest.fixture
+def real_detect_version():
+    """The real catalyst_versions.detect_version, bypassing the autouse stub."""
+    return _REAL_DETECT_VERSION
+
 
 def make_devices(total):
     """Inventory-shaped device records (enough fields for aggregation)."""
