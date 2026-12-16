@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Rebuild the distributable archive after a merge/pull. Never fails the merge.
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+script="$top/scripts/build_tarball.sh"
+if [ -f "$script" ]; then
+  bash "$script" || echo "post-merge: archive build failed (ignored)" >&2
+else
+  echo "post-merge: $script not found, skipping archive build" >&2
+fi
+exit 0

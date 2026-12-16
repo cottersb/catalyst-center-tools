@@ -201,6 +201,16 @@ python mock_test.py
 
 Tests use HTTP mocks and need no controller, `.env` or `controllers.env`. Version tests simulate each supported release's path set; they do not replace a run against a live controller.
 
+## Build a distributable archive
+
+```bash
+scripts/build_tarball.sh [-o OUTPUT] [-n NAME]
+scripts/install_hooks.sh
+```
+
+- `scripts/build_tarball.sh` writes `catalyst-center-tools.tar.gz` to the repository root from the tracked files at `HEAD` (`git archive`), under a single `catalyst-center-tools/` top-level directory. Untracked and gitignored files (`.env`, `controllers.env`, exports, virtualenvs) are never included. Tests, CI config and other development-only files are left out. It prints the archive size and the commit it was built from.
+- `scripts/install_hooks.sh` installs the versioned `post-merge` hook from `scripts/hooks/` into this clone's git hooks directory, so the archive is rebuilt after every `git pull` / `git merge`. The hook never fails the merge. Git hooks are not versioned: run the installer once in each clone.
+
 ## Safety
 
 - `update_buildings.py` writes nothing unless `--commit` is passed.
