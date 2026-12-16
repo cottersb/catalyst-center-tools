@@ -531,11 +531,12 @@ def form_compare_controllers(ui):
             args.append("--templates-only")
         else:
             args.append("--templates")
+        pair_renames = ui.confirm("Also compare the content of templates that look renamed?")
         args.extend(template_project_args(ui, controllers, optional=bool(config_file)))
         lines = ui.number("Longest diff kept per template (lines)", 40, kind=int, low=1)
         if lines != 40:
             args.extend(["--max-diff-lines", str(lines)])
-        if ui.confirm("Also compare the content of templates that look renamed?"):
+        if pair_renames:
             args.append("--pair-renames")
 
     args.extend(audit_pacing_args(ui))
