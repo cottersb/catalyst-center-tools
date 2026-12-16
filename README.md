@@ -21,7 +21,9 @@ Runtime dependencies are `requests` and `openpyxl`, plus the standard library. U
 | `cct-get-token` | `get_token.py` | Check that authentication works |
 | | `mock_test.py` | Local dry run of the command-runner pipeline with mocked HTTP |
 
-Supporting modules: `audit_rules.py`, `audit_engine.py`, `audit_compare.py`, `audit_report.py`, `audit_cli.py`, `audit_console.py`, `audit_template_rules.py`, `audit_template_content.py`, `audit_template_engine.py`, `audit_template_report.py` (libraries of the audits; run `cct-settings-audit` or `cct-site-audit`, not these files), `auth.py`, `config.py`, `devices.py`, `device_power.py`, `task_status.py`, `sites.py`, and the version layer `catalyst_versions.py`, `catalyst_endpoints.py`, `catalyst_shapes.py`.
+Supporting modules: `audit_rules.py`, `audit_engine.py`, `audit_compare.py`, `audit_report.py`, `audit_cli.py`, `audit_console.py`, `audit_template_rules.py`, `audit_template_content.py`, `audit_template_engine.py`, `audit_template_report.py` (libraries of the audits; run `cct-settings-audit` or `cct-site-audit`, not these files), `auth.py`, `config.py`, `devices.py`, `device_power.py`, `task_status.py`, `sites.py`, the output helpers `excel_util.py` and `csv_util.py`, and the version layer `catalyst_versions.py`, `catalyst_endpoints.py`, `catalyst_shapes.py`.
+
+**Exit status** (all tools): `0` success, `2` the run finished and found something (a failed audit check, a CDP/ISIS gap, a redundancy failure, or a building update with failed or unmatched rows), `1` the run could not start or finish (usage, login, configuration).
 
 ## Install
 
@@ -134,7 +136,7 @@ python power_report.py --site "Global/Area/Building" -o site_power
 
 ### Settings audits
 
-Read-only. There are two commands, each with its own script; they share the check rules, engine and report code. The other `audit_*.py` files are libraries: running one directly only prints a pointer back here. Both are reachable from `cct-menu` (Controller audit, Site audit).
+Read-only. There are two commands, each with its own script; they share the check rules, engine and report code. The other `audit_*.py` files are libraries: running one directly only prints a pointer back here. Both are reachable from `cct-menu` (Controller audit, Site audit); Advanced also sets the pacing options and can print the checks without contacting a controller (`--list-settings`, `--list-naming-rules`).
 
 | Command | Compares | Reference |
 |---------|----------|-----------|
