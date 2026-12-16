@@ -34,6 +34,7 @@ addresses as <IP>. patterns are extra regular expressions (matched per line);
 what they match is replaced by <IGNORED>.
 """
 
+import difflib
 import ipaddress
 import re
 from dataclasses import dataclass, replace
@@ -87,6 +88,41 @@ def match_key(name, code):
     stripped = strip_site_code(name, code)
     tokens = [part for part in _SPLIT.split(stripped.casefold()) if part]
     return "-".join(tokens) or str(name or "").casefold()
+
+
+# --- possible renames -----------------------------------------------------------
+
+RENAME_RATIO = 0.85  # conservative: pairs only names that are nearly the same
+
+
+def name_tokens(name, codes):
+    """Lowercase words of a template name once every known site code is removed."""
+    text = str(name or "")
+    for code in codes:
+        text = strip_site_code(text, code)
+    return [part for part in _SPLIT.split(text.casefold()) if part]
+
+
+def name_similarity(first, second, codes):
+    """
+    (score 0..1, reason) for two template names, ignoring every site code in `codes`.
+
+    1.0 when the words are the same once the codes are removed (or the same words
+    in another order); otherwise the similarity ratio of the remaining words. Names
+    whose numbers differ (vlan-10 and vlan-20) never count as similar.
+    """
+    left, right = name_tokens(first, codes), name_tokens(second, codes)
+    if not left or not right:
+        return 0.0, ""
+    if left == right:
+        return 1.0, "same name once every site code is removed"
+    if sorted(left) == sorted(right):
+        return 1.0, "same words in another order"
+    joined_left, joined_right = " ".join(left), " ".join(right)
+    if re.findall(r"\d+", joined_left) != re.findall(r"\d+", joined_right):
+        return 0.0, ""
+    ratio = difflib.SequenceMatcher(None, joined_left, joined_right).ratio()
+    return ratio, f"similar name ({ratio:.0%})"
 
 
 def display_name(name, code):

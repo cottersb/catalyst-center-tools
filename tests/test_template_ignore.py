@@ -11,7 +11,7 @@ import audit_template_content as content
 import audit_template_report as report
 import audit_template_rules as rules
 import settings_audit
-from audit_helpers import DETAILS, FederationWorld, TemplateServer, body, controller_for
+from audit_helpers import FederationWorld, TemplateServer, body, controller_for
 from audit_template_engine import DIFFERS, EXTRA, MISSING, SAME, run_template_audit
 
 IP = rules.IP_PLACEHOLDER
@@ -216,9 +216,9 @@ def test_the_report_says_addresses_were_normalized(pair, tmp_path):
 def test_missing_and_extra_templates_are_findings_and_never_content_diffed(pair):
     servers, _ = pair
     servers["ABCD"].add("Shared")
-    only_base = servers["ABCD"].add("Only-On-Baseline", body("ABCD", "x\r\n"))
+    servers["ABCD"].add("Only-On-Baseline", body("ABCD", "x\r\n"))
     servers["EFGH"].add("Shared")
-    only_peer = servers["EFGH"].add("Only-On-Peer", body("EFGH", "y\r\n"))
+    servers["EFGH"].add("Only-On-Peer", body("EFGH", "y\r\n"))
     result = audit(pair)
 
     assert sorted((f.kind, f.severity, f.key) for f in result.problems()) == [
@@ -231,9 +231,7 @@ def test_missing_and_extra_templates_are_findings_and_never_content_diffed(pair)
         assert result.cells[(key, "EFGH")].content == ""
     assert result.diffs == []
     assert result.counts()["matched"] == 1
-    read_ids = {path[len(DETAILS):] for server in servers.values() for path, _ in server.calls
-                if path.startswith(DETAILS)}
-    assert only_base not in read_ids and only_peer not in read_ids
+    assert result.renames == []
 
 
 # --- the console explains the exit status -----------------------------------------------

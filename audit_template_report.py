@@ -45,6 +45,13 @@ KEY_NOTE = (
     "Match key: the template name without the controller's own site code (its NAME), "
     "compared ignoring case and the separators - _ . and space."
 )
+RENAME_NOTE = (
+    "Possible renames: a template only the baseline has and a template only a controller has are "
+    "listed as a possible rename when their normalized bodies are identical (high confidence) or "
+    "their names are the same words or nearly the same text once every site code of the run is "
+    "removed (medium). One to one only; a template with several candidates is left unpaired. "
+    "They stay counted as missing and extra."
+)
 LEGEND = (
     (PRESENT, "the template exists in the project (and, on the baseline, is the reference)."),
     (MISSING, "on the baseline but not on this controller."),
@@ -78,6 +85,19 @@ def _paint(sheet, row, column, value):
 
 def _heads(result):
     return [f"{name} (baseline)" if name == result.baseline else name for name in result.controllers]
+
+
+def rename_cells(result):
+    """match key -> (possible rename, confidence, reason) as text, one line per controller."""
+    found = {}
+    for p in result.renames:
+        content_note = f"; content {p.content}" if p.content else ""
+        for key, other in ((p.base_key, p.name), (p.key, f"{p.base_name} (baseline)")):
+            names, confidence, reason = found.setdefault(key, ([], [], []))
+            names.append(f"{p.controller}: {other}")
+            confidence.append(f"{p.controller}: {p.confidence}")
+            reason.append(f"{p.controller}: {p.reason}{content_note}")
+    return {key: tuple("\n".join(part) for part in parts) for key, parts in found.items()}
 
 
 def failure_rows(result):
@@ -133,6 +153,7 @@ def _summary_rows(result, standalone):
         ("Naming-standard findings", counts["naming"]),
         ("Missing on a controller", counts["missing"]),
         ("Extra on a controller", counts["extra"]),
+        ("Possible renames", counts["renames"]),
         ("Content differences", counts["content"]),
         ("Default-value differences (low)", counts["low"]),
         ("Errors", counts["error"]),
@@ -140,6 +161,7 @@ def _summary_rows(result, standalone):
         ("Template retries", result.retried),
         ("Template version compared", VERSION_NOTE),
         ("Matching", KEY_NOTE),
+        ("Rename pairing", RENAME_NOTE),
         ("Content normalization", normalization_note(result)),
     ]
     return rows
@@ -220,6 +242,9 @@ def add_template_sheets(workbook, result, *, failures_title, rules_title):
         put_cell(matrix, 1, column, f"{name} content")
     column += 1
     put_cell(matrix, 1, column, "Naming findings")
+    for offset, title in enumerate(("Possible rename", "Rename confidence", "Rename reason"), start=1):
+        put_cell(matrix, 1, column + offset, title)
+    renames = rename_cells(result)
     naming = {}
     for f in result.problems():
         if f.kind == "naming":
@@ -247,6 +272,8 @@ def add_template_sheets(workbook, result, *, failures_title, rules_title):
             for text in naming.get((key, name), []):
                 notes.append(f"{name}: {text}")
         put_cell(matrix, row, column + 1, "\n".join(notes))
+        for offset, text in enumerate(renames.get(key, ("", "", "")), start=2):
+            put_cell(matrix, row, column + offset, text)
     finish_sheet(matrix)
 
     diffs = workbook.create_sheet("Content diffs")

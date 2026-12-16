@@ -535,6 +535,8 @@ def form_compare_controllers(ui):
         lines = ui.number("Longest diff kept per template (lines)", 40, kind=int, low=1)
         if lines != 40:
             args.extend(["--max-diff-lines", str(lines)])
+        if ui.confirm("Also compare the content of templates that look renamed?"):
+            args.append("--pair-renames")
 
     args.extend(audit_pacing_args(ui))
     output = ui.optional("Output base name", "controller_audit_TIMESTAMP")
@@ -731,7 +733,7 @@ TOOLS = (
             "controllers — All other controllers, or a checklist (Advanced). Run compares with all of them.",
             "Deployment specific settings (NTP, AAA, DNS, DHCP, banner, ...) only need to be set; on/off and fixed settings must match the baseline.",
             "config file — optional JSON with rule overrides, template_projects, template_naming and template_ignore (Advanced). See audit.example.json.",
-            "CLI templates (optional) — also compares the templates of one Template Programmer project with the baseline controller: names containing the site code (the controller's 4-letter NAME), templates missing or extra, and content differences (latest committed version, site code and IP addresses ignored; see template_ignore in the config file). Asks for the project name(s); a blank answer uses TEMPLATE_PROJECT from controllers.env. Advanced can skip the settings checks and set the diff length.",
+            "CLI templates (optional) — also compares the templates of one Template Programmer project with the baseline controller: names containing the site code (the controller's 4-letter NAME), templates missing or extra, and content differences (latest committed version, site code and IP addresses ignored; see template_ignore in the config file). Asks for the project name(s); a blank answer uses TEMPLATE_PROJECT from controllers.env. Templates that only one side has are listed as possible renames when their bodies are identical or their names are nearly the same (still counted as missing and extra); Advanced can skip the settings checks, set the diff length and also compare the content of those pairs.",
             "pacing — seconds between requests, retries and timeout per request (Advanced).",
             "list only — Advanced can print the settings checked, or the template naming rules, without contacting a controller.",
             "output — base file name (default: controller_audit_TIMESTAMP).",
