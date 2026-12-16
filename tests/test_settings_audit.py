@@ -712,3 +712,35 @@ def test_open_client_sets_the_release_and_wires_the_refresh():
     assert version.text == "3.1.6"
     assert client.token == "first"
     assert client.refresh() == "second"
+
+
+# --- shared logins --------------------------------------------------------------------
+
+
+def test_sessions_log_in_once_and_remember_failures():
+    from audit_engine import Sessions
+
+    class C:
+        name = "lab"
+
+    calls = []
+
+    def login(controller):
+        calls.append(controller.name)
+        return f"token-{len(calls)}"
+
+    sessions = Sessions(login)
+    assert sessions(C) == sessions(C) == "token-1"
+    assert sessions.refresh(C) == "token-2"
+    assert sessions(C) == "token-2"
+    assert calls == ["lab", "lab"]
+
+    def broken(controller):
+        calls.append("broken")
+        raise Exception("refused")
+
+    failing = Sessions(broken)
+    for _ in range(2):
+        with pytest.raises(Exception, match="refused"):
+            failing(C)
+    assert calls.count("broken") == 1

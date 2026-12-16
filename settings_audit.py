@@ -302,13 +302,14 @@ def _compare_controllers(args):
                         f"Note: controller NAME {controller.name!r} is not a 4-letter site code; "
                         "it is used as-is as the site code."
                     )
+        sessions = audit_engine.Sessions(get_token)
         if not args.templates_only:
             say(f"Comparing {len(others)} controller(s) with baseline {name}")
             settings_result = audit_compare.run_compare(
                 by_name[name],
                 others,
                 args._rules,
-                login=get_token,
+                login=sessions,
                 delay=delay,
                 retries=retries,
                 timeout=args.timeout,
@@ -326,7 +327,7 @@ def _compare_controllers(args):
                 others,
                 projects,
                 args._naming,
-                login=get_token,
+                login=sessions,
                 delay=delay,
                 retries=retries,
                 timeout=args.timeout,
