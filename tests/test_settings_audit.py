@@ -17,6 +17,7 @@ from openpyxl import load_workbook
 
 import audit_engine
 import audit_rules
+import catalyst_endpoints
 import catalyst_shapes
 import config
 import settings_audit
@@ -457,7 +458,7 @@ def test_login_is_refreshed_once_on_401(make_fleet):
 
 def test_site_list_pagination(monkeypatch, make_fleet):
     fleet, controller = standard_fleet(make_fleet, "3.1.6")
-    monkeypatch.setattr(sites_api, "max_limit", 2)
+    monkeypatch.setattr(catalyst_endpoints, "PAGE_LIMIT", 2)
     result = audit(controller)
     offsets = [c[1]["offset"] for c in fleet.calls if c[0] == "/dna/intent/api/v1/site"]
     assert offsets == [1, 3, 5]

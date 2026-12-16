@@ -22,20 +22,7 @@ import requests
 import catalyst_endpoints
 import catalyst_shapes
 import config
-
-# Site list pagination (offset is 1-based, same family of Intent APIs)
-max_limit = catalyst_endpoints.PAGE_LIMIT
-
-
-def _auth_headers(token, extra=None):
-    headers = {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "X-Auth-Token": token,
-    }
-    if extra:
-        headers.update(extra)
-    return headers
+from auth import auth_headers
 
 
 def _location_attributes(site):
@@ -115,9 +102,9 @@ def get_sites(token, site_type=None, name=None, site_id=None, controller=None):
         list[dict]: raw site objects from the API
     """
     controller = config.resolve_controller(controller)
-    headers = _auth_headers(token)
+    headers = auth_headers(token)
     offset = 1
-    limit = max_limit
+    limit = catalyst_endpoints.PAGE_LIMIT
     sites = []
 
     while True:
@@ -194,7 +181,7 @@ def get_building(token, site_id, controller=None):
     try:
         response = requests.get(
             controller.endpoint("building", site_id=site_id),
-            headers=_auth_headers(token),
+            headers=auth_headers(token),
             verify=controller.verify_ssl,
         )
         response.raise_for_status()
@@ -283,13 +270,13 @@ def update_building(token, site_id, payload, run_sync=True, timeout=60, controll
             parent_id = get_building(token, site_id, controller=controller).get("parentId")
             return requests.put(
                 url,
-                headers=_auth_headers(token),
+                headers=auth_headers(token),
                 data=json.dumps(catalyst_shapes.building_v2_body(payload, parent_id)),
                 verify=controller.verify_ssl,
             )
         return requests.put(
             url,
-            headers=_auth_headers(token, extra=extra),
+            headers=auth_headers(token, extra=extra),
             data=json.dumps(payload),
             verify=controller.verify_ssl,
         )

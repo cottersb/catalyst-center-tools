@@ -5,6 +5,7 @@ import threading
 
 from openpyxl import load_workbook
 
+import catalyst_endpoints
 import device_power
 from device_power import (
     attach_inventory,
@@ -99,7 +100,7 @@ def test_power_supplies_match_name_description_and_pwr_part():
 
 
 def test_get_modules_paginates(monkeypatch):
-    monkeypatch.setattr(device_power, "max_limit", 2)
+    monkeypatch.setattr(catalyst_endpoints, "PAGE_LIMIT", 2)
     pages = {
         1: [_module("PS 1", "Power Supply"), _module("Fan 1", "Fan", part="FAN")],
         3: [_module("Slot A", "FRU", part="PWR-C1-1100WAC", serial="SN2")],

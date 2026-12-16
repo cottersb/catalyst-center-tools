@@ -11,14 +11,7 @@ import requests
 import catalyst_endpoints
 import catalyst_shapes
 import config
-
-
-def _auth_headers(token):
-    return {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "X-Auth-Token": token,
-    }
+from auth import auth_headers
 
 
 def _get_task(controller, task_id, headers):
@@ -49,7 +42,7 @@ def get_task_by_id(task_id, token, max_retries=30, poll_interval=1, max_interval
         Exception: If polling fails or task does not complete in time
     """
     controller = config.resolve_controller(controller)
-    headers = _auth_headers(token)
+    headers = auth_headers(token)
 
     for attempt in range(max_retries):
         try:
@@ -89,7 +82,7 @@ def wait_for_task(task_id, token, timeout=120.0, poll_interval=5.0, controller=N
     raw REST instead of the SDK.
     """
     controller = config.resolve_controller(controller)
-    headers = _auth_headers(token)
+    headers = auth_headers(token)
     start = time.monotonic()
 
     while time.monotonic() - start < timeout:
@@ -152,7 +145,7 @@ def download_task_results(file_id, token, controller=None):
         Exception: If download fails
     """
     controller = config.resolve_controller(controller)
-    headers = _auth_headers(token)
+    headers = auth_headers(token)
 
     try:
         response, _variant = catalyst_endpoints.call_variants(

@@ -16,6 +16,7 @@ from openpyxl import load_workbook
 
 import audit_engine
 import audit_rules
+import catalyst_endpoints
 import config
 import settings_audit
 import sites as sites_api
@@ -164,7 +165,7 @@ def test_global_found_on_a_later_page(world, monkeypatch):
     add, *_ = world
     add("controller_a", "3.1.6", others=[("a1", "area"), ("a2", "area"), ("a3", "area")], global_last=True)
     add("controller_b", "3.1.6", others=[("b1", "area")], global_last=True)
-    monkeypatch.setattr(sites_api, "max_limit", 2)
+    monkeypatch.setattr(catalyst_endpoints, "PAGE_LIMIT", 2)
     result = compare(world)
     assert result.problems() == []
 

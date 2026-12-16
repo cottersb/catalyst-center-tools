@@ -1,6 +1,7 @@
 import pytest
 
-from devices import get_all_devices
+from auth import auth_headers
+from devices import device_index, get_all_devices
 from run_commands import (
     aggregate_device_data,
     build_parser,
@@ -125,3 +126,18 @@ def test_aggregate_device_data_joins_inventory():
     assert len(rows) == 1
     assert rows[0]["hostname"] == "core-1"
     assert rows[0]["show version_response"] == "IOS XE ..."
+
+
+def test_device_index_skips_records_without_an_id():
+    devices = [{"id": "a"}, {"hostname": "no-id"}, {"instanceUuid": "b"}]
+    by_uuid, uuids = device_index(devices)
+    assert uuids == ["a", "b"]
+    assert by_uuid["b"] is devices[2]
+
+
+def test_auth_headers_carry_the_token_and_extras():
+    headers = auth_headers("tok", extra={"__runsync": "true"})
+    assert headers["X-Auth-Token"] == "tok"
+    assert headers["Accept"] == "application/json"
+    assert headers["__runsync"] == "true"
+    assert "__runsync" not in auth_headers("tok")

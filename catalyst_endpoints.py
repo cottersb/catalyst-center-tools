@@ -218,13 +218,14 @@ def call_variants(controller, operation, call, **path_params):
     return first
 
 
-def paginate(fetch, limit=PAGE_LIMIT, start=PAGE_START):
+def paginate(fetch, limit=None, start=PAGE_START):
     """
     Collect every item from a paged list.
 
     fetch(offset, limit) returns one page as a list. Paging stops on a short
     page. Offsets are 1-based record numbers, as on the Intent list APIs.
     """
+    limit = PAGE_LIMIT if limit is None else limit
     items = []
     offset = start
     while True:

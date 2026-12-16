@@ -29,9 +29,9 @@ from pathlib import Path
 
 import requests
 
-from auth import get_token
+from auth import auth_headers, get_token
 import config
-from devices import _device_uuid, get_all_devices, resync_devices
+from devices import device_index, device_uuid, get_all_devices, resync_devices
 from task_status import (
     download_and_parse_file,
     extract_file_id,
@@ -80,14 +80,6 @@ _PREFERRED_COLUMNS = [
     "softwareVersion",
     "managementIpAddress",
 ]
-
-
-def _auth_headers(token):
-    return {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "X-Auth-Token": token,
-    }
 
 
 def _failure_text(record):
@@ -194,7 +186,7 @@ def _post_command_runner(commands, device_uuids, token, controller=None):
     response = requests.request(
         "POST",
         controller.commands_url,
-        headers=_auth_headers(token),
+        headers=auth_headers(token),
         data=json.dumps({
             "commands": commands,
             "deviceUuids": list(device_uuids),
@@ -436,7 +428,7 @@ def aggregate_device_data(records, all_devices):
     """
     device_lookup = {}
     for device in all_devices:
-        uuid = _device_uuid(device)
+        uuid = device_uuid(device)
         if uuid:
             device_lookup[uuid] = device
 
@@ -695,14 +687,7 @@ def _run_one(args, controller, multiple, commands):
         devices = get_all_devices(token, controller=controller)
         print(f"Found {len(devices)} device(s)")
 
-        uuid_to_device = {}
-        device_uuids = []
-        for device in devices:
-            uid = _device_uuid(device)
-            if not uid:
-                continue
-            uuid_to_device[uid] = device
-            device_uuids.append(uid)
+        uuid_to_device, device_uuids = device_index(devices)
 
         if not device_uuids:
             print("No devices with UUIDs found")

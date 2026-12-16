@@ -12,6 +12,18 @@ import catalyst_versions
 import config
 
 
+def auth_headers(token, extra=None):
+    """JSON request headers carrying the X-Auth-Token. `extra` adds or replaces entries."""
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "X-Auth-Token": token,
+    }
+    if extra:
+        headers.update(extra)
+    return headers
+
+
 def get_token(controller=None):
     """
     Generate and return an authentication token from Cisco DNA Center.

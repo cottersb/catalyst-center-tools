@@ -45,7 +45,7 @@ from check_cdp_isis import (
     parse_cdp_neighbors_detail,
     parse_markers,
 )
-from devices import _device_uuid, get_all_devices
+from devices import device_index, get_all_devices
 from run_commands import (
     BATCH_SIZE,
     DEFAULT_RESYNC_WAIT,
@@ -399,18 +399,11 @@ def _run_one(args, controller, multiple):
             print("No devices matched hostname markers; nothing to do.")
             return 0
 
-        uuid_to_device = {}
-        device_uuids = []
-        for d in scoped:
-            uid = _device_uuid(d)
-            if not uid:
-                continue
-            # Only score known audit roles
-            role = classify_role(d.get("hostname") or "")
-            if role not in AUDIT_ROLES:
-                continue
-            uuid_to_device[uid] = d
-            device_uuids.append(uid)
+        audited = [
+            d for d in scoped
+            if classify_role(d.get("hostname") or "") in AUDIT_ROLES
+        ]
+        uuid_to_device, device_uuids = device_index(audited)
 
         print(f"Auditing {len(device_uuids)} device(s); commands: {COMMANDS}")
         print(f"Minimum uplinks required: {args.min_uplinks}")

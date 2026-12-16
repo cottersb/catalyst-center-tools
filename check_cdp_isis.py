@@ -41,7 +41,7 @@ from pathlib import Path
 
 import config
 from auth import get_token
-from devices import _device_uuid, get_all_devices
+from devices import device_index, get_all_devices
 from run_commands import (
     BATCH_SIZE,
     DEFAULT_RESYNC_WAIT,
@@ -636,15 +636,7 @@ def _run_one(args, controller, multiple):
             return 0
 
         _, scoped_norms = build_hostname_indexes(scoped)
-        uuid_to_device = {}
-        device_uuids = []
-        for d in scoped:
-            uid = _device_uuid(d)
-            if not uid:
-                continue
-            uuid_to_device[uid] = d
-            device_uuids.append(uid)
-
+        uuid_to_device, device_uuids = device_index(scoped)
         print(f"Running on {len(device_uuids)} device(s): {COMMANDS}")
 
         max_retries = 0 if args.no_retry else args.max_retries
