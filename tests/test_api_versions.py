@@ -349,21 +349,6 @@ def test_path_parameters_are_quoted():
 
 
 @pytest.mark.parametrize("release,present", [
-    ("2.3.7.9", True),
-    ("2.3.7.11", True),
-    ("3.1.6", True),
-    ("3.2.3", False),
-])
-def test_legacy_network_settings_end_before_3_2_3(release, present):
-    controller = controller_for(release)
-    if present:
-        assert endpoint_url(controller, "network_settings_legacy").endswith("/api/v1/network")
-    else:
-        with pytest.raises(EndpointUnavailable):
-            endpoint_url(controller, "network_settings_legacy")
-
-
-@pytest.mark.parametrize("release,present", [
     ("2.3.7.9", False),
     ("2.3.7.11", False),
     ("3.1.6", False),
@@ -402,7 +387,7 @@ def test_every_operation_has_a_variant_for_every_release():
         assert variants, operation
     always = [
         op for op, variants in catalyst_endpoints.OPERATIONS.items()
-        if op not in ("site_location_server_settings", "network_settings_legacy")
+        if op != "site_location_server_settings"
     ]
     for release in RELEASES:
         controller = controller_for(release)

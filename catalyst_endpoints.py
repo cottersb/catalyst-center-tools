@@ -127,12 +127,6 @@ OPERATIONS = {
     "site_location_server_settings": (
         Variant(f"{_INTENT}/sites/{{site_id}}/locationServerSettings", since=(3, 2)),
     ),
-    # Combined settings read keyed by siteId query. Present through 3.1.6, absent
-    # from the 3.2.3 API description. The exact 3.2.x release that dropped it is
-    # not known, so 3.2.3 is used as the first release without it.
-    "network_settings_legacy": (
-        Variant(f"{_INTENT}/network", until=(3, 2, 3)),
-    ),
 
     # Template Programmer (CLI templates), for the template audit. Every path
     # below is in the published API description of all four tested releases.
