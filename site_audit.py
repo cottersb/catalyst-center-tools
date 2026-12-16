@@ -28,7 +28,6 @@ Examples:
 
 import argparse
 import sys
-from datetime import datetime
 from pathlib import Path
 
 import audit_console
@@ -41,7 +40,7 @@ try:
     import audit_engine
     import audit_report
     import config
-    from auth import get_token
+    from auth import get_token, login
 except Exception as _exc:  # config.py reads controllers.env while importing
     _IMPORT_ERROR = _exc
     get_token = None
@@ -164,10 +163,8 @@ def _run_one(args, controller, multiple):
         return 1
 
     say(f"Logging in to {controller.name}")
-    try:
-        token = get_token(controller)
-    except Exception as e:
-        print(f"Error obtaining token: {e}", file=sys.stderr)
+    token = login(controller, get_token)
+    if token is None:
         return 1
 
     client = audit_engine.AuditClient(
@@ -192,8 +189,7 @@ def _run_one(args, controller, multiple):
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    base = config.location_output_base(args.output or f"site_audit_{ts}", controller, multiple)
+    base = config.output_base(args.output, "site_audit", controller, multiple)
     path = Path(f"{base}.xlsx")
     if not audit_report.write_workbook(result, path):
         print(f"Error: {MISSING_MESSAGE}", file=sys.stderr)

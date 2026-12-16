@@ -35,7 +35,7 @@ import sys
 from pathlib import Path
 
 import config
-from auth import get_token
+from auth import login
 from sites import (
     build_update_payload,
     extract_task_id,
@@ -352,22 +352,9 @@ def build_parser():
     return parser
 
 
-def main(argv=None):
-    parser = build_parser()
-    args = parser.parse_args(argv)
-
-    try:
-        selected = config.select_controllers(names=args.controller, allow_all=False)
-    except (config.ControllerConfigError, config.ControllerSelectionError) as e:
-        print(f"Error: {e}", file=sys.stderr)
-        return 1
-    controller = selected[0]
-    print(f"Controller {controller.name} ({controller.ip})")
-
-    try:
-        token = get_token(controller)
-    except Exception as e:
-        print(f"Error obtaining token: {e}", file=sys.stderr)
+def _run_one(args, controller, multiple):
+    token = login(controller)
+    if token is None:
         return 1
 
     try:
@@ -375,22 +362,26 @@ def main(argv=None):
             export_buildings(args.output, token, controller=controller)
             return 0
 
-        if args.command == "apply":
-            summary = apply_updates(
-                args.input,
-                token,
-                commit=args.commit,
-                skip_unchanged=not args.force,
-                wait_tasks=not args.no_wait,
-                controller=controller,
-            )
-            # Non-zero if anything failed or was unmatched (so automation can catch it)
-            if summary["failed"] or summary["unmatched"]:
-                return 2
-            return 0
+        summary = apply_updates(
+            args.input,
+            token,
+            commit=args.commit,
+            skip_unchanged=not args.force,
+            wait_tasks=not args.no_wait,
+            controller=controller,
+        )
+        # Non-zero if anything failed or was unmatched (so automation can catch it)
+        if summary["failed"] or summary["unmatched"]:
+            return 2
+        return 0
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    return config.run_for_controllers(args, _run_one, allow_all=False)
 
 
 if __name__ == "__main__":

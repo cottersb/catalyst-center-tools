@@ -662,7 +662,7 @@ def test_export_xlsx_stores_number_columns_as_numbers(tmp_path):
 
 def test_main_writes_xlsx(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("power_report.get_token", lambda *args, **kwargs: "tok")
+    monkeypatch.setattr("auth.get_token", lambda *args, **kwargs: "tok")
     csv_text = (
         "Device Name,Management IP,Power Budget,Power Consumed,Power Usage(%)\n"
         "bldg-EN-access.example.com,10.1.1.1,925,120.5,13\n"
@@ -711,7 +711,7 @@ def test_main_prefixes_each_controller_and_continues(monkeypatch, tmp_path):
             raise Exception("auth failed")
         return "tok"
 
-    monkeypatch.setattr("power_report.get_token", fake_token)
+    monkeypatch.setattr("auth.get_token", fake_token)
     csv_text = (
         "Device Name,Management IP,Power Budget,Power Consumed,Power Usage(%)\n"
         "bldg-EN-access.example.com,10.1.1.1,925,120.5,13\n"

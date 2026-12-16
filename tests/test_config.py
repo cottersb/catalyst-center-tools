@@ -281,3 +281,38 @@ def test_get_token_cli_still_prints_the_token(monkeypatch, capsys):
 
     assert _run_one(None, controller, False) == 0
     assert "tok-visible" in capsys.readouterr().out
+
+
+def test_login_returns_the_token(monkeypatch):
+    import auth
+
+    monkeypatch.setattr(auth, "get_token", lambda controller: "tok")
+    assert auth.login(object()) == "tok"
+
+
+def test_login_reports_the_failure_on_stderr_and_returns_none(monkeypatch, capsys):
+    import auth
+
+    def refuse(controller):
+        raise Exception("Failed to obtain token: refused")
+
+    monkeypatch.setattr(auth, "get_token", refuse)
+    assert auth.login(object()) is None
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.strip() == "Error obtaining token: Failed to obtain token: refused"
+
+
+def test_login_uses_the_given_fetch_function(monkeypatch):
+    import auth
+
+    monkeypatch.setattr(auth, "get_token", lambda controller: "unused")
+    assert auth.login("ctl", lambda controller: f"token-for-{controller}") == "token-for-ctl"
+
+
+def test_output_base_defaults_to_a_timestamped_name_and_prefixes_locations(monkeypatch):
+    monkeypatch.setattr(config, "timestamp", lambda: "20260101_000000")
+    controller = config.Controller("site_a", "10.0.0.1", 443, "Basic x", False)
+    assert config.output_base(None, "report", controller, False) == "report_20260101_000000"
+    assert config.output_base(None, "report", controller, True) == "site_a_report_20260101_000000"
+    assert config.output_base("mine", "report", controller, True) == "site_a_mine"

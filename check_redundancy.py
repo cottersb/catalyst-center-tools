@@ -33,11 +33,10 @@ from __future__ import annotations
 import argparse
 import csv
 import sys
-from datetime import datetime
 from pathlib import Path
 
 import config
-from auth import get_token
+from auth import login
 from check_cdp_isis import (
     command_output_map,
     filter_scoped_devices,
@@ -381,10 +380,8 @@ def build_parser():
 def _run_one(args, controller, multiple):
     markers = parse_markers(args.markers)
 
-    try:
-        token = get_token(controller)
-    except Exception as e:
-        print(f"Error obtaining token: {e}", file=sys.stderr)
+    token = login(controller)
+    if token is None:
         return 1
 
     try:
@@ -431,12 +428,7 @@ def _run_one(args, controller, multiple):
             min_uplinks=args.min_uplinks,
         )
 
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        base = config.location_output_base(
-            args.output or f"redundancy_{ts}",
-            controller,
-            multiple,
-        )
+        base = config.output_base(args.output, "redundancy", controller, multiple)
         summary_path = f"{base}_summary.csv"
         links_path = f"{base}_links.csv"
 

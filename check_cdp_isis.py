@@ -36,11 +36,10 @@ import argparse
 import csv
 import re
 import sys
-from datetime import datetime
 from pathlib import Path
 
 import config
-from auth import get_token
+from auth import login
 from devices import device_index, get_all_devices
 from run_commands import (
     BATCH_SIZE,
@@ -617,10 +616,8 @@ def build_parser():
 def _run_one(args, controller, multiple):
     markers = parse_markers(args.markers)
 
-    try:
-        token = get_token(controller)
-    except Exception as e:
-        print(f"Error obtaining token: {e}", file=sys.stderr)
+    token = login(controller)
+    if token is None:
         return 1
 
     try:
@@ -663,12 +660,7 @@ def _run_one(args, controller, multiple):
             scoped_norms,
         )
 
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        base = config.location_output_base(
-            args.output or f"cdp_isis_gaps_{ts}",
-            controller,
-            multiple,
-        )
+        base = config.output_base(args.output, "cdp_isis_gaps", controller, multiple)
         gaps_path = f"{base}.csv"
         summary_path = f"{base}_summary.csv"
 

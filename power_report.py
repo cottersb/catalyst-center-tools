@@ -14,11 +14,10 @@ Examples:
 import argparse
 import re
 import sys
-from datetime import datetime
 from pathlib import Path
 
 import config
-from auth import get_token
+from auth import login
 from device_power import (
     attach_inventory,
     collect_report_context,
@@ -154,10 +153,8 @@ def build_parser():
 
 
 def _run_one(args, controller, multiple):
-    try:
-        token = get_token(controller)
-    except Exception as e:
-        print(f"Error obtaining token: {e}", file=sys.stderr)
+    token = login(controller)
+    if token is None:
         return 1
 
     try:
@@ -191,12 +188,7 @@ def _run_one(args, controller, multiple):
         print("PoE report returned no rows; nothing to write.")
         return 0
 
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    base = config.location_output_base(
-        args.output or f"switch_power_{ts}",
-        controller,
-        multiple,
-    )
+    base = config.output_base(args.output, "switch_power", controller, multiple)
     path = Path(f"{base}.xlsx")
     if not export_xlsx(headers, rows, path):
         print(MISSING_MESSAGE, file=sys.stderr)

@@ -39,7 +39,6 @@ The project comes from TEMPLATE_PROJECT in controllers.env or --project.
 import argparse
 import re
 import sys
-from datetime import datetime
 from pathlib import Path
 
 import audit_console
@@ -322,8 +321,7 @@ def _compare_controllers(args):
     ) as exc:
         return audit_console.fail(parser, str(exc))
 
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    path = Path(f"{args.output or f'controller_audit_{ts}'}.xlsx")
+    path = Path(f"{args.output or f'controller_audit_{config.timestamp()}'}.xlsx")
     if template_result is None:
         written = audit_report.write_compare_workbook(settings_result, path)
     elif settings_result is None:

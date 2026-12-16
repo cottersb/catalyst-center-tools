@@ -141,3 +141,15 @@ def test_auth_headers_carry_the_token_and_extras():
     assert headers["Accept"] == "application/json"
     assert headers["__runsync"] == "true"
     assert "__runsync" not in auth_headers("tok")
+
+
+def test_main_reports_devices_without_uuids_on_stderr(monkeypatch, capsys):
+    import auth
+    import run_commands
+
+    monkeypatch.setattr(auth, "get_token", lambda controller: MOCK_TOKEN)
+    monkeypatch.setattr(run_commands, "get_all_devices", lambda token, controller=None: [{"hostname": "x"}])
+    assert main(["show version"]) == 1
+    captured = capsys.readouterr()
+    assert "No devices with UUIDs found" in captured.err
+    assert "No devices with UUIDs found" not in captured.out

@@ -24,12 +24,11 @@ import csv
 import json
 import sys
 import time
-from datetime import datetime
 from pathlib import Path
 
 import requests
 
-from auth import auth_headers, get_token
+from auth import auth_headers, login
 import config
 from devices import device_index, device_uuid, get_all_devices, resync_devices
 from excel_util import HAS_OPENPYXL, Workbook, fit_columns, wrap_cells
@@ -524,8 +523,7 @@ def export_results(data, base_name=None):
         print("No data to export")
         return None
 
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    base = base_name or f"dnac_inventory_{ts}"
+    base = base_name or f"dnac_inventory_{config.timestamp()}"
 
     xlsx_name = f"{base}.xlsx"
     if export_to_excel(data, xlsx_name):
@@ -660,10 +658,8 @@ def resolve_commands(args):
 
 def _run_one(args, controller, multiple, commands):
     """Authenticate, run commands in batches, collect file results, export."""
-    try:
-        token = get_token(controller)
-    except Exception as e:
-        print(f"Error: Failed to obtain authentication token: {e}", file=sys.stderr)
+    token = login(controller)
+    if token is None:
         return 1
 
     try:
@@ -678,7 +674,7 @@ def _run_one(args, controller, multiple, commands):
         uuid_to_device, device_uuids = device_index(devices)
 
         if not device_uuids:
-            print("No devices with UUIDs found")
+            print("No devices with UUIDs found", file=sys.stderr)
             return 1
 
         max_retries = 0 if args.no_retry else args.max_retries
@@ -695,31 +691,26 @@ def _run_one(args, controller, multiple, commands):
         )
 
         if not records:
-            print("No command results collected")
+            print("No command results collected", file=sys.stderr)
             return 1
 
         all_rows = aggregate_device_data(records, devices)
         print(f"\nAggregated {len(all_rows)} device result row(s)")
 
         if not all_rows:
-            print("No result rows to export")
+            print("No result rows to export", file=sys.stderr)
             return 1
 
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        base = config.location_output_base(
-            args.output_base or f"dnac_inventory_{ts}",
-            controller,
-            multiple,
-        )
+        base = config.output_base(args.output_base, "dnac_inventory", controller, multiple)
         out_path = export_results(all_rows, base_name=base)
         if not out_path:
-            print("Failed to export results")
+            print("Failed to export results", file=sys.stderr)
             return 1
 
         print(f"Results written to {out_path}")
         return 0
     except Exception as e:
-        print(f"Error: {e}")
+        print(f"Error: {e}", file=sys.stderr)
         return 1
 
 

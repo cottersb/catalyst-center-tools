@@ -1,8 +1,12 @@
 import csv
 import json
 
+import pytest
 import requests
 
+import auth
+import update_buildings
+from config import Controller
 from sites import (
     build_update_payload,
     extract_task_id,
@@ -208,3 +212,56 @@ def test_match_by_hierarchy():
         "country": "",
     }
     assert match_building(row, by_id, by_hier, by_np)["site_id"] == "id-2"
+
+
+@pytest.fixture
+def one_controller(monkeypatch):
+    controller = Controller("lab", "lab.example.test", 443, "Basic x", False)
+    monkeypatch.setattr("config.load_controllers", lambda path=None: [controller])
+    monkeypatch.setattr(auth, "get_token", lambda c: "tok")
+    return controller
+
+
+def test_main_export_runs_for_the_single_controller(one_controller, monkeypatch, capsys):
+    seen = []
+    monkeypatch.setattr(
+        update_buildings, "export_buildings",
+        lambda path, token, controller=None: seen.append((path, token, controller.name)),
+    )
+    assert update_buildings.main(["export", "-o", "out.csv"]) == 0
+    assert seen == [("out.csv", "tok", "lab")]
+    assert "Controller lab (lab.example.test)" in capsys.readouterr().out
+
+
+def test_main_apply_exit_code_reflects_unmatched_and_failed(one_controller, monkeypatch, tmp_path):
+    results = iter([
+        {"failed": 0, "unmatched": 0},
+        {"failed": 0, "unmatched": 1},
+        {"failed": 1, "unmatched": 0},
+    ])
+    monkeypatch.setattr(update_buildings, "apply_updates", lambda *a, **k: next(results))
+    argv = ["apply", "-i", str(tmp_path / "in.csv")]
+    assert [update_buildings.main(argv) for _ in range(3)] == [0, 2, 2]
+
+
+def test_main_reports_a_failed_login_and_does_nothing_else(monkeypatch, capsys):
+    controller = Controller("lab", "lab.example.test", 443, "Basic x", False)
+    monkeypatch.setattr("config.load_controllers", lambda path=None: [controller])
+
+    def refuse(c):
+        raise Exception("refused")
+
+    monkeypatch.setattr(auth, "get_token", refuse)
+    monkeypatch.setattr(update_buildings, "export_buildings", lambda *a, **k: pytest.fail("ran"))
+    assert update_buildings.main(["export"]) == 1
+    assert "Error obtaining token: refused" in capsys.readouterr().err
+
+
+def test_main_needs_one_controller_name_when_several_are_configured(monkeypatch, capsys):
+    controllers = [
+        Controller("a", "a.example.test", 443, "Basic x", False),
+        Controller("b", "b.example.test", 443, "Basic x", False),
+    ]
+    monkeypatch.setattr("config.load_controllers", lambda path=None: controllers)
+    assert update_buildings.main(["export"]) == 1
+    assert "Pass --controller NAME" in capsys.readouterr().err
