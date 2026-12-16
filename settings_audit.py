@@ -19,9 +19,8 @@ adjustable with --config:
 
 Writes an Excel report and prints progress and a summary.
 
-Exit status: 0 the audit completed (findings are results, not failures), 1 it
-could not run or nothing could be read. With --fail-on-findings (--strict) a
-completed run that reports findings or errors exits 2 instead, for automation.
+Exit status: 0 the audit completed and wrote its report (findings are results,
+never a reason for a non-zero status), 1 it could not run or produce a report.
 
 Examples:
   python settings_audit.py --baseline-controller controller_a --all
@@ -222,7 +221,7 @@ def print_template_summary(result, limit=25):
         say(line)
 
 
-def overall_lines(settings_result, template_result, status, strict=False):
+def overall_lines(settings_result, template_result, status):
     """What the run reported (counts per category) and what the exit status means."""
     parts = []
     errors = 0
@@ -248,7 +247,7 @@ def overall_lines(settings_result, template_result, status, strict=False):
     if status == 1:
         lines.append("No controller could be read; see the errors above and the Controllers sheet.")
     lines.append(
-        audit_console.exit_line(status, sheets, findings=findings, errors=errors, strict=strict),
+        audit_console.exit_line(status, sheets, findings=findings, errors=errors),
     )
     return lines
 
@@ -359,8 +358,8 @@ def _compare_controllers(args):
         print_template_summary(template_result)
     say(f"Report: {path}")
     parts = [p for p in (settings_result, template_result) if p is not None]
-    status = audit_console.run_status(parts, args.fail_on_findings)
-    for line in overall_lines(settings_result, template_result, status, args.fail_on_findings):
+    status = audit_console.run_status(parts)
+    for line in overall_lines(settings_result, template_result, status):
         say(line)
     return status
 

@@ -411,18 +411,6 @@ def test_cli_compare_exit_status_and_output(compare_cli, tmp_path, capsys):
     assert (tmp_path / "xdeploy.xlsx").is_file()
 
 
-def test_cli_compare_strict_exits_two_on_findings(compare_cli, capsys):
-    add, _c, _d, run = compare_cli
-    two_controllers(add)
-    for flag in ("--fail-on-findings", "--strict"):
-        code = run(["--baseline-controller", "controller_a", "--all", "--delay", "0", flag])
-        out = capsys.readouterr().out
-        assert code == 2
-        assert out.splitlines()[-1] == (
-            "Exit status 2: findings reported (see the Failures sheet of the report)"
-        )
-
-
 def test_cli_compare_clean_exits_zero(compare_cli, capsys):
     add, _c, _d, run = compare_cli
     add("controller_a", "2.3.7.9")
@@ -522,9 +510,6 @@ def test_cli_login_failure_on_one_controller_still_writes_report(compare_cli, tm
     assert "Audit complete: 17 errors reported" in out
     assert "controller_c (compared): release unknown - login failed: login refused" in out
     assert (tmp_path / "partial.xlsx").is_file()
-    strict = run(["--baseline-controller", "controller_a", "--all", "--delay", "0",
-                  "--fail-on-findings", "-o", "partial"], tokens=tokens)
-    assert strict == 2
 
 
 def test_cli_site_audit_mode_is_unchanged(compare_cli, capsys):

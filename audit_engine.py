@@ -481,7 +481,7 @@ class AuditResult:
 
     @property
     def has_findings(self):
-        """Anything that fails a check or could not be read (what --fail-on-findings acts on)."""
+        """Anything that fails a check or could not be read."""
         return bool(self.problems())
 
     @property

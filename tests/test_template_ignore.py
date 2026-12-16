@@ -265,9 +265,6 @@ def test_the_status_is_explained_by_category(fleet, capsys):
     assert lines[-1] == (
         "Audit complete: 2 findings reported (see the Failures sheet of the report). Exit status 0."
     )
-    assert run(fleet, "--fail-on-findings") == 2
-    lines = capsys.readouterr().out.splitlines()
-    assert lines[-1] == "Exit status 2: findings reported (see the Failures sheet of the report)"
 
 
 def test_masked_differences_are_no_findings_and_content_differences_are(fleet, capsys):
@@ -280,15 +277,12 @@ def test_masked_differences_are_no_findings_and_content_differences_are(fleet, c
     assert "Compared after masking: site code, IP addresses" in out
     assert "template content compared after masking: site code, IP addresses" in out
     assert out.splitlines()[-1] == "Audit complete: no findings. Exit status 0."
-    assert run(fleet, "--strict") == 0
-    assert capsys.readouterr().out.splitlines()[-1] == "Exit status 0: no findings"
 
     b.templates[next(iter(b.templates))]["templateContent"] = body("EFGH", "ntp server time.example.test\r\n")
     assert run(fleet) == 0
     lines = capsys.readouterr().out.splitlines()
     assert "content diffs 1" in lines[-2] and lines[-1].startswith("Audit complete: 1 finding reported")
-    assert run(fleet, "--fail-on-findings") == 2
-    assert capsys.readouterr().out.splitlines()[-1].startswith("Exit status 2: findings reported")
+
 
 
 def test_the_config_file_turns_ip_masking_off(fleet, capsys):
@@ -316,7 +310,6 @@ def test_a_bad_ignore_setting_is_a_usage_error_with_exit_status_one(fleet, capsy
 
 def test_status_lines():
     assert audit_console.exit_line(0) == "Audit complete: no findings. Exit status 0."
-    assert audit_console.exit_line(0, strict=True) == "Exit status 0: no findings"
     assert audit_console.exit_line(0, "the Failures sheet", findings=1, errors=2) == (
         "Audit complete: 1 finding and 2 errors reported (see the Failures sheet). Exit status 0."
     )
@@ -324,4 +317,3 @@ def test_status_lines():
         "Audit complete: 1 error reported (see the Failures sheet). Exit status 0."
     )
     assert audit_console.exit_line(1) == "Exit status 1: could not run"
-    assert audit_console.exit_line(2, "the Failures sheet").startswith("Exit status 2: findings reported (see the Failures")

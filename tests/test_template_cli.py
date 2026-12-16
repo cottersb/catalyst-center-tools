@@ -250,18 +250,16 @@ def test_templates_run_with_the_settings_in_one_run_and_one_workbook(fleet, caps
     assert "Naming-standard findings" in labels and "Template version compared" in labels
 
 
-def test_findings_in_either_part_exit_zero_by_default_and_two_when_strict(fleet, capsys):
+def test_findings_in_either_part_exit_zero(fleet, capsys):
     a, b = two_matching(fleet)
     b.add("EFGH-Extra")
     assert combined(fleet) == 0
     assert "Naming 1" in capsys.readouterr().out
-    assert combined(fleet, "--fail-on-findings") == 2
     only = ["--templates-only", "--baseline-controller", "ABCD", "--all", "-o", fleet.out("only")]
     assert settings_audit.main(only) == 0
-    assert settings_audit.main([*only, "--strict"]) == 2
 
 
-def test_a_settings_finding_alone_is_reported_and_exits_two_only_when_strict(fleet, capsys):
+def test_a_settings_finding_alone_is_reported_and_exits_zero(fleet, capsys):
     two_matching(fleet)
     fleet.deployments["EFGH"] = Deployment("3.1.6", "gid-EFGH", wired=False)
     code = combined(fleet)
@@ -270,10 +268,6 @@ def test_a_settings_finding_alone_is_reported_and_exits_two_only_when_strict(fle
     assert out.splitlines()[-1] == (
         "Audit complete: 1 finding reported (see the Failures and Template failures sheets "
         "of the report). Exit status 0."
-    )
-    assert combined(fleet, "--fail-on-findings") == 2
-    assert capsys.readouterr().out.splitlines()[-1] == (
-        "Exit status 2: findings reported (see the Failures and Template failures sheets of the report)"
     )
     assert "Naming 0  Missing 0  Extra 0  Content 0  Errors 0" in out
 

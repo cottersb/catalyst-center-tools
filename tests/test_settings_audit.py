@@ -563,24 +563,6 @@ def test_cli_exit_status_and_report(cli, tmp_path, capsys, release):
     assert (tmp_path / "report.xlsx").is_file()
 
 
-@pytest.mark.parametrize("flag", ["--fail-on-findings", "--strict"])
-def test_cli_strict_exits_two_when_findings_are_reported(cli, flag, capsys):
-    fleet, code = cli("3.1.6", ["--baseline", "Global/site_a", "--delay", "0", "-o", "report", flag])
-    assert code == 2
-    assert capsys.readouterr().out.splitlines()[-1] == (
-        "Exit status 2: findings reported (see the Failures sheet of the report)"
-    )
-
-
-def test_cli_strict_clean_run_exits_zero(cli, capsys):
-    fleet, code = cli(
-        "3.1.6",
-        ["--baseline", "Global/site_a", "--site", "Global/site_a/*", "--delay", "0", "-o", "ok", "--strict"],
-    )
-    assert code == 0
-    assert capsys.readouterr().out.splitlines()[-1] == "Exit status 0: no findings"
-
-
 def test_cli_clean_run_exits_zero(cli, make_fleet, tmp_path, capsys):
     fleet, code = cli(
         "3.1.6",
