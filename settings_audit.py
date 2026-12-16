@@ -70,7 +70,7 @@ def build_parser(prog=None):
         description=(
             "Compare the Global-level settings of separate Catalyst Center controllers "
             "(controllers.env) with a baseline controller and write an Excel report. "
-            "Read-only. To audit the sites of one controller use cct-site-audit."
+            "Read-only. To audit the sites of one controller use site_audit.py (cct-site-audit)."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
@@ -80,8 +80,8 @@ def build_parser(prog=None):
             "  %(prog)s --templates --baseline-controller ABCD --all --project \"Example Project\"\n"
             "  %(prog)s --list-settings\n"
             "\n"
-            "Run this script (cct-settings-audit / settings_audit.py). The audit_*.py files\n"
-            "are libraries. The sites of one controller are audited by cct-site-audit."
+            "Run this script (settings_audit.py, or cct-settings-audit when installed). The audit_*.py files\n"
+            "are libraries. The sites of one controller are audited by site_audit.py (cct-site-audit)."
         ),
     )
     compare = parser.add_argument_group("controllers")
@@ -231,7 +231,7 @@ def _compare_controllers(args):
             "--baseline-controller NAME is required (the NAME= label of the reference "
             "controller in controllers.env).",
             audit_cli.known_controllers(),
-            "To audit the sites of one controller instead, run cct-site-audit.",
+            "To audit the sites of one controller instead, run site_audit.py (cct-site-audit).",
         )
     if args.max_diff_lines is not None and args.max_diff_lines < 1:
         return audit_console.fail(parser, "--max-diff-lines must be 1 or more.")
@@ -342,8 +342,8 @@ def main(argv=None, *, prog=None):
         return audit_console.fail(
             parser,
             f"{', '.join(moved)} belong to the site audit, which is now a separate command. "
-            "Run cct-site-audit (site_audit.py) to audit the sites of one controller; "
-            "cct-settings-audit only compares controllers.",
+            "Run site_audit.py (cct-site-audit) to audit the sites of one controller; "
+            "settings_audit.py (cct-settings-audit) only compares controllers.",
         )
     try:
         audit_cli.load_rules(args)

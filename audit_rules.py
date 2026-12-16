@@ -132,10 +132,10 @@ def library_notice(filename):
     return (
         f"{filename} is a library module and does nothing when run directly.\n"
         "Run the audit with:\n"
-        "  cct-settings-audit --baseline-controller NAME --all     (compare controllers)\n"
-        "  cct-settings-audit --templates ...                      (also compare CLI templates)\n"
-        "  cct-site-audit --baseline SITE                          (audit the sites of one controller)\n"
-        "or, from a checkout, python settings_audit.py --help / python site_audit.py --help"
+        "  python settings_audit.py --baseline-controller NAME --all   (compare controllers)\n"
+        "  python settings_audit.py --templates ...                    (also compare CLI templates)\n"
+        "  python site_audit.py --baseline SITE                        (audit the sites of one controller)\n"
+        "When installed with pip these are also cct-settings-audit and cct-site-audit."
     )
 
 

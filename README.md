@@ -8,18 +8,18 @@ Runtime dependencies are `requests` and `openpyxl`, plus the standard library. U
 
 ## Tools
 
-| Command | Script | Purpose |
+| Script | Optional command (after `pip install -e .`) | Purpose |
 |---------|--------|---------|
-| `cct-menu` | `menu.py` | Numbered prompt to run a tool, view its options, or set them and run |
-| `cct-run-commands` | `run_commands.py` | Run read-only CLI commands on devices through the command runner; optional resync + retry; export Excel/CSV |
-| `cct-check-cdp-isis` | `check_cdp_isis.py` | Flag CDP adjacencies between in-scope devices that lack a matching ISIS neighbor |
-| `cct-check-redundancy` | `check_redundancy.py` | Role-aware uplink redundancy audit from CDP |
-| `cct-power-report` | `power_report.py` | PoE report with switch model and PSU columns, written to Excel |
-| `cct-update-buildings` | `update_buildings.py` | Export or mass-update building address / GPS from CSV (dry-run by default) |
-| `cct-settings-audit` | `settings_audit.py` | Compare the Global-level settings of separate controllers with a baseline controller (settings must be set, or match for fixed values); optional `--templates` adds a CLI template audit; Excel report |
-| `cct-site-audit` | `site_audit.py` | The same checks across the sites of one controller against a baseline site; Excel report |
-| `cct-get-token` | `get_token.py` | Check that authentication works |
-| | `mock_test.py` | Local dry run of the command-runner pipeline with mocked HTTP |
+| `menu.py` | `cct-menu` | Numbered prompt to run a tool, view its options, or set them and run |
+| `run_commands.py` | `cct-run-commands` | Run read-only CLI commands on devices through the command runner; optional resync + retry; export Excel/CSV |
+| `check_cdp_isis.py` | `cct-check-cdp-isis` | Flag CDP adjacencies between in-scope devices that lack a matching ISIS neighbor |
+| `check_redundancy.py` | `cct-check-redundancy` | Role-aware uplink redundancy audit from CDP |
+| `power_report.py` | `cct-power-report` | PoE report with switch model and PSU columns, written to Excel |
+| `update_buildings.py` | `cct-update-buildings` | Export or mass-update building address / GPS from CSV (dry-run by default) |
+| `settings_audit.py` | `cct-settings-audit` | Compare the Global-level settings of separate controllers with a baseline controller (settings must be set, or match for fixed values); optional `--templates` adds a CLI template audit; Excel report |
+| `site_audit.py` | `cct-site-audit` | The same checks across the sites of one controller against a baseline site; Excel report |
+| `get_token.py` | `cct-get-token` | Check that authentication works |
+| `mock_test.py` | | Local dry run of the command-runner pipeline with mocked HTTP |
 
 Supporting modules: `audit_rules.py`, `audit_engine.py`, `audit_compare.py`, `audit_report.py`, `audit_cli.py`, `audit_console.py`, `audit_template_rules.py`, `audit_template_content.py`, `audit_template_engine.py`, `audit_template_report.py` (libraries of the audits; run `cct-settings-audit` or `cct-site-audit`, not these files), `auth.py`, `config.py`, `devices.py`, `device_power.py`, `task_status.py`, `sites.py`, the output helpers `excel_util.py` and `csv_util.py`, and the version layer `catalyst_versions.py`, `catalyst_endpoints.py`, `catalyst_shapes.py`.
 
@@ -27,18 +27,25 @@ Supporting modules: `audit_rules.py`, `audit_engine.py`, `audit_compare.py`, `au
 
 ## Install
 
-Requires Python 3.10+.
+Nothing needs installing beyond the two Python packages. Copy or extract the folder, make sure Python 3.8 or newer has `requests` and `openpyxl` (and their own dependencies), and run the scripts from that folder:
 
 ```bash
-git clone <repo-url>
-cd catalyst-center-tools
-
-python3 -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -e .                   # or: pip install -r requirements.txt
+python menu.py
+python settings_audit.py --help
+python site_audit.py --help
 ```
 
-`pip install -e .` also installs the `cct-*` commands. Every script can still be run directly, for example `python power_report.py`.
+Tested on Python 3.8, 3.9 and 3.14. There is no build step, no package data and no dependency on the `cct-*` commands; every module sits next to the scripts and is found because the script's folder is on the import path. The release archive built by `scripts/build_tarball.sh` contains everything the scripts import.
+
+If you can install packages, a virtual environment is the easy way to get the two dependencies:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+Optional: `pip install -e .` additionally installs the `cct-*` commands listed in the table above, so the tools can be run from any directory. Everything in this README works the same with `python <script>.py`; where the text names a `cct-*` command it means the script in the same table row.
 
 ## Configure
 
@@ -98,7 +105,7 @@ python update_buildings.py export --controller site_a
 ### Menu
 
 ```bash
-python menu.py        # or: cct-menu
+python menu.py        # or, if pip-installed: cct-menu
 ```
 
 Pick a tool by number, then **Run** (defaults), **View options**, or **Advanced**. Press Enter to keep the bracketed default. Advanced prints the equivalent command and asks `Run this?` before starting.
@@ -146,13 +153,11 @@ Read-only. There are two commands, each with its own script; they share the chec
 The site options (`--per-site`, `--baseline`, `--site`, `--type`) no longer exist on `cct-settings-audit`; passing one prints a message pointing at `cct-site-audit`.
 
 ```bash
-cct-settings-audit --baseline-controller controller_a --all
-cct-settings-audit --baseline-controller controller_a --controller controller_b -o controller_audit
-cct-settings-audit --baseline-controller ABCD --all --templates --project "Example Project"
-cct-site-audit --baseline "Global/site_a" --type building -o site_audit
-cct-settings-audit --list-settings        # the checks and how each is classified
-# from a checkout: python settings_audit.py --baseline-controller controller_a --all
-#                  python site_audit.py --baseline "Global/site_a"
+python settings_audit.py --baseline-controller controller_a --all
+python settings_audit.py --baseline-controller controller_a --controller controller_b -o controller_audit
+python settings_audit.py --baseline-controller ABCD --all --templates --project "Example Project"
+python site_audit.py --baseline "Global/site_a" --type building -o site_audit
+python settings_audit.py --list-settings        # the checks and how each is classified
 ```
 
 The console shows progress as it runs (per controller or site, endpoint and setting), then a summary and `Report: <path>`. With no or missing arguments it prints usage and what is missing.
@@ -195,14 +200,14 @@ Compares separate Catalyst Center deployments. Only each deployment's **Global**
 - **Failures.** A controller that cannot be reached or logged in to, has no Global site, or fails on one endpoint produces `ERROR` cells; the others are still compared. If the baseline controller cannot be read, presence checks still run and match checks are `ERROR`. In the console a controller-wide failure is one line.
 - **Output.** `controller_audit_TIMESTAMP.xlsx` (or `-o NAME`): `Summary` (baseline, counts, each controller's release and notes), `Matrix` (one row per setting, one column per controller, baseline first), `Values`, `Failures` (Setting, Controller, Status, Release, Rule, Reason, Found, Expected) and `Rules`.
 
-#### CLI templates (`cct-settings-audit --templates`)
+#### CLI templates (`python settings_audit.py --templates`)
 
 An opt-in expansion of the controller audit, off by default. `--templates` runs the template checks in the same run, after the settings checks, and adds them to the same workbook. `--templates-only` skips the settings checks. Read-only (GET only).
 
 ```bash
-cct-settings-audit --baseline-controller ABCD --all --templates --project "Example Project"
-cct-settings-audit --baseline-controller ABCD --all --templates-only
-cct-settings-audit --list-naming-rules
+python settings_audit.py --baseline-controller ABCD --all --templates --project "Example Project"
+python settings_audit.py --baseline-controller ABCD --all --templates-only
+python settings_audit.py --list-naming-rules
 ```
 
 - **Site code.** Each controller's `NAME` is its 4-letter site code. There is no separate site-code setting. It is matched case-insensitively and counts as part of a name only between separators (`-`, `_`, `.`, space) or at either end, so `ABCD-Access` and `Access_abcd` contain `ABCD` while `ABCDE-Access` does not. A `NAME` that is not four letters is used as-is, with a note.

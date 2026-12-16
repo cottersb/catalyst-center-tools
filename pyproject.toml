@@ -7,7 +7,7 @@ name = "catalyst-center-tools"
 version = "0.1.0"
 description = "Command-line utilities for the Cisco Catalyst Center (DNA Center) Intent API"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.8"
 license = { text = "GPL-3.0-only" }
 dependencies = [
     "requests>=2.31,<3",
