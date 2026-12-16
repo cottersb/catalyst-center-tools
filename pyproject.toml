@@ -29,6 +29,9 @@ cct-get-token = "get_token:main"
 [tool.setuptools]
 py-modules = [
     "auth",
+    "catalyst_endpoints",
+    "catalyst_shapes",
+    "catalyst_versions",
     "check_cdp_isis",
     "check_redundancy",
     "config",

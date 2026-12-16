@@ -7,12 +7,17 @@ import json
 
 import requests
 
+import catalyst_shapes
+import catalyst_versions
 import config
 
 
 def get_token(controller=None):
     """
     Generate and return an authentication token from Cisco DNA Center.
+
+    After login the controller's release is read once (unless the controller
+    sets CATALYST_API_VERSION) so later calls use that release's endpoints.
 
     Args:
         controller: Location to log in to. Defaults to config.active.
@@ -39,8 +44,9 @@ def get_token(controller=None):
             verify=controller.verify_ssl
         )
         response.raise_for_status()
-        token = json.loads(response.text)['Token']
+        token = catalyst_shapes.token_from_body(json.loads(response.text))
         print(token)
+        catalyst_versions.detect_version(controller, token)
         return token
     except requests.exceptions.RequestException as e:
         raise Exception(f"Failed to obtain token: {str(e)}")

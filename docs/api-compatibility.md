@@ -1,0 +1,142 @@
+# Catalyst Center API compatibility
+
+The tools target these releases: **2.3.7.9, 2.3.7.11, 3.1.6, 3.2.3**.
+Other releases run on the nearest documented behaviour and are retried on
+alternate paths (see [Fallback](#fallback)).
+
+## Sources and what is verified
+
+| Release | Evidence | Status |
+|---------|----------|--------|
+| 2.3.7.9 | `catalystcentersdk` 2.3.7.9.5 (API description for this release) | Paths checked |
+| 2.3.7.11 | None published separately. Treated as a patch of 2.3.7.9 | **Assumed** identical to 2.3.7.9 |
+| 3.1.6 | `catalystcentersdk` 3.1.6.0.7 | Paths checked |
+| 3.2.3 | `catalystcentersdk` 3.2.3.0.5 | Paths checked |
+
+"Paths checked" means the path and HTTP method are in that release's published
+API description (method names, parameters and docstrings in Cisco's Python SDK).
+Nothing here was run against a live controller. The developer portal pages are
+rendered in the browser and the release-note pages were not reachable from the
+build machine, so release-note wording was not read.
+
+Not verified without a live controller:
+
+- Response bodies (field names and nesting). The SDK carries paths and
+  parameter lists, not captured responses.
+- The `/api/v1/task` and `/api/v1/file` gateway paths on 3.x. They are not in
+  any published API description; 2.3.7.x returns them in its own task URLs.
+- The tasks-service body (`/dna/intent/api/v1/tasks/{id}`), used only as a last
+  resort. Its normalization is best effort.
+- The exact 3.2.x release that dropped `GET /dna/intent/api/v1/network`.
+- Report view and field names for the PoE report on 3.x.
+- Behaviour of 2.3.7.11 and of releases between the four above.
+
+## Matrix: endpoints the tools use
+
+`=` same path and method as 2.3.7.9. Registry names are in
+`catalyst_endpoints.py`.
+
+| Operation (registry name) | Method and path | 2.3.7.9 | 2.3.7.11 | 3.1.6 | 3.2.3 | Notes |
+|---|---|---|---|---|---|---|
+| Login (`auth_token`) | `POST /dna/system/api/v1/auth/token` | yes | = | = | = | Basic auth in; `{"Token": ...}` out; sent as `X-Auth-Token` |
+| Release lookup | `GET /dna/intent/api/v1/dnac-release` | yes | = | = | = | `response.installedVersion`, e.g. `3.1.6-75xxx` |
+| Release lookup (2nd) | `GET /dna/system/api/v1/releases/releaseSummary` | no | no | yes | yes | Tried only if the first fails |
+| Device list (`network_devices`) | `GET /dna/intent/api/v1/network-device` | yes | = | = | = | `offset` 1-based, `limit` max 500. Newer `networkDevices` family exists in all three; not used |
+| Resync (`network_device_sync`) | `PUT /dna/intent/api/v1/network-device/sync?forceSync=` | yes | = | = | = | Body: list of device ids; returns `response.taskId` |
+| Modules (`device_modules`) | `GET /dna/intent/api/v1/network-device/module` | yes | = | = | = | `deviceId`, `offset`, `limit` max 500 |
+| Equipment (`device_equipment`) | `GET /dna/intent/api/v1/network-device/{id}/equipment?type=` | yes | = | = | = | `type=PowerSupply` is a documented value |
+| Command runner (`command_runner_read`) | `POST /dna/intent/api/v1/network-device-poller/cli/read-request` | yes | = | = | = | Body: `commands`, `deviceUuids`; returns `response.taskId` |
+| Site list (`sites`) | `GET /dna/intent/api/v1/site` | yes | = | = | = | `type`, `name`, `siteId`, `offset`, `limit` |
+| Site list, alternate | `GET /dna/intent/api/v1/sites` | yes | = | = | = | `type`, `nameHierarchy`; names and ids only. `limit` max 500 stated for 2.3.7.9 and 3.1.6 |
+| Site update (`site_update`) | `PUT /dna/intent/api/v1/site/{siteId}` | yes | = | = | = | Body `{type, site.building{...}}` |
+| Building read/update | `GET`/`PUT /dna/intent/api/v2/buildings/{id}` | yes | = | = | = | Flat body with `parentId`. On 3.2.3 `country` is an enumerated name list |
+| Task (`task`) | `GET /dna/intent/api/v1/task/{taskId}` | yes | = | yes | yes | 3.2.3 SDK text marks it sunset since 2.3.7.6 in favour of `tasks/{id}`; the 3.1.6 text does not |
+| Task, gateway | `GET /api/v1/task/{taskId}` | not in spec | not in spec | not in spec | not in spec | Used by default on 2.3.7.x |
+| Task, tasks service | `GET /dna/intent/api/v1/tasks/{id}` | yes | = | yes | yes | Status-string body; last resort |
+| File (`file`) | `GET /dna/intent/api/v1/file/{fileId}` | yes | = | yes | yes | Command-runner result download |
+| File, gateway | `GET /api/v1/file/{fileId}` | not in spec | not in spec | not in spec | not in spec | Used by default on 2.3.7.x |
+| Report views | `GET /dna/intent/api/v1/data/view-groups[/{id}[/views/{viewId}]]` | yes | = | = | = | |
+| Reports | `POST /dna/intent/api/v1/data/reports` | yes | = | = | = | |
+| Report executions | `GET .../data/reports/{id}/executions[/{executionId}]` | yes | = | = | = | The second form downloads the file |
+| Report delete | `DELETE /dna/intent/api/v1/data/reports/{id}` | yes | = | = | = | |
+
+## Matrix: endpoints for a cross-site settings audit
+
+Registered now so a new audit can call them by name. Each takes the site id.
+
+| Registry name | Path under `/dna/intent/api/v1` | 2.3.7.9 | 2.3.7.11 | 3.1.6 | 3.2.3 |
+|---|---|---|---|---|---|
+| `site_aaa_settings` | `/sites/{id}/aaaSettings` | yes | = | = | = |
+| `site_banner_settings` | `/sites/{id}/bannerSettings` | yes | = | = | = |
+| `site_dhcp_settings` | `/sites/{id}/dhcpSettings` | yes | = | = | = |
+| `site_dns_settings` | `/sites/{id}/dnsSettings` | yes | = | = | = |
+| `site_ntp_settings` | `/sites/{id}/ntpSettings` | yes | = | = | = |
+| `site_telemetry_settings` | `/sites/{id}/telemetrySettings` | yes | = | = | = |
+| `site_time_zone_settings` | `/sites/{id}/timeZoneSettings` | yes | = | = | = |
+| `site_image_distribution_settings` | `/sites/{id}/imageDistributionSettings` | yes | = | = | = |
+| `site_device_credentials` | `/sites/{id}/deviceCredentials` | yes | = | = | = |
+| `site_location_server_settings` | `/sites/{id}/locationServerSettings` | no | no | no | yes |
+| `network_settings_legacy` | `/network?siteId=` | yes | = | yes | no |
+
+Other differences found in the same comparison, not used by the tools:
+
+- `POST` and `PUT /dna/intent/api/v2/network/{siteId}` are in 2.3.7.9 and 3.1.6
+  but not in 3.2.3.
+- `/sites/{siteId}/wirelessSettings/flexConnectAaaOverride` and
+  `.../flexConnectNativeVlan` are in 3.1.6 and 3.2.3 but not in 2.3.7.9.
+- The 3.2.3 description marks the older discovery paths deprecated since 3.2.1, in favour of `/discoverys`.
+
+Settings bodies are not mapped here. Add the shape adapter (see below) when an
+audit reads a settings endpoint, and test it against captured responses.
+
+## How the tools choose a path
+
+1. **Release.** `CATALYST_API_VERSION` (per controller) wins. Otherwise, after
+   login, `auth.get_token` reads the release once (`catalyst_versions.detect_version`)
+   and remembers it for that host and port. If the lookup fails, the tools
+   behave as on 2.3.7.9 and print one warning.
+2. **Registry.** `catalyst_endpoints.OPERATIONS` lists, per operation, an ordered
+   list of variants with `since` (first release that has the path) and `until`
+   (first release without it). Variants outside the release are dropped.
+3. **Shapes.** Alternate paths return other bodies. `catalyst_shapes` converts
+   them to the shape the tools read (task objects, site records, building update
+   bodies), so tool code does not branch on release.
+
+### Fallback
+
+`call_variants` tries the next variant when a path answers 404, 405, 410 or 501
+and remembers the path that worked for that host. Other statuses (401, 403, 5xx)
+and connection errors are not retried on another path. If every variant is
+missing, the first variant's response is returned so the error names the
+primary path.
+
+Task and file lookups use the gateway paths first on releases before 3.0 and
+the documented `/dna/intent` paths first on 3.x. Both orders end up on whichever
+path the controller serves.
+
+## Behaviour that does not change across these releases
+
+- Auth header `X-Auth-Token` after login.
+- Pagination: `offset` is 1-based and `limit` is capped at 500 on the paged
+  list endpoints used here. The 3.1.6 and 3.2.3 descriptions state both for the
+  device and module lists; the site list states the 1-based offset on all
+  releases. `catalyst_endpoints.paginate` implements this.
+- Asynchronous work returns `response.taskId`; poll the task, then download the
+  result file named in the task's `progress` field (`{"fileId": ...}`).
+- Command-runner batch size stays at 20 devices (a tool setting; the limit was not re-checked per release).
+
+## Adding a release
+
+1. Add it to `SUPPORTED_RELEASES` in `catalyst_versions.py`.
+2. Compare its API description with the previous release (paths and methods are
+   enough to start) and adjust `since` and `until` on affected variants.
+3. Add the release to `RELEASES` in `tests/test_api_versions.py`.
+
+## Adding an endpoint
+
+1. Add an `Operation` entry to `OPERATIONS` with every known path and range.
+2. If an alternate returns another body, add an adapter in `catalyst_shapes.py`
+   and name it in the variant's `shape`.
+3. Call it with `controller.endpoint(name, **path_params)`, or with
+   `call_variants` when it has alternates.
+4. Test with a mocked response per release.
