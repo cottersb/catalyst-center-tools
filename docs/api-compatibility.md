@@ -119,6 +119,18 @@ from `inheritedSiteId` / `inheritedSiteName` on the same section. Any field
 whose name contains secret, password, passphrase, community or token is dropped
 before the value is stored or compared.
 
+Controller comparison (`--compare-controllers`) reads the same endpoints for
+the Global site of each controller (found by its fixed name, `Global`, from the
+paged site list; nothing below it is read). Cross-release handling:
+
+- Endpoint not served on a release: `N/A`. A match rule whose baseline release
+  does not serve the endpoint is `N/A` on the other controllers.
+- Different releases and no path of the rule exists in one response: `N/A` with
+  a note. On the same release the same case is "not set" (presence) or a
+  difference (match). Releases are compared as numbers, so 2.3.7.9 and
+  2.3.7.11 count as different.
+- A differing value is always a failure.
+
 Not verified without a live controller:
 
 - That these field names and nesting match the response of each release. They
@@ -137,7 +149,12 @@ Not verified without a live controller:
 - Throttling limits. The defaults (0.1 s between requests, three retries) were
   chosen without measuring a controller.
 - Behaviour on 2.3.7.11 and releases between the tested four.
-
+- For the controller comparison: that the per-site endpoints return the Global
+  site's own settings on every release, and that the site list names the root
+  `Global`.
+- Which fields really differ between releases. The "absent on one release" rule
+  is a safeguard, not a map of known differences. A default value that differs
+  between releases would show as a failure.
 
 ## How the tools choose a path
 

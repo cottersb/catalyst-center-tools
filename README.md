@@ -16,11 +16,11 @@ Runtime dependencies are `requests` and `openpyxl`, plus the standard library. U
 | `cct-check-redundancy` | `check_redundancy.py` | Role-aware uplink redundancy audit from CDP |
 | `cct-power-report` | `power_report.py` | PoE report with switch model and PSU columns, written to Excel |
 | `cct-update-buildings` | `update_buildings.py` | Export or mass-update building address / GPS from CSV (dry-run by default) |
-| `cct-settings-audit` | `settings_audit.py` | Check that per-site settings are set, and equal to a baseline site where they must match; Excel report |
+| `cct-settings-audit` | `settings_audit.py` | Check that per-site settings are set, and equal to a baseline site where they must match; or (`--compare-controllers`) compare the Global-level settings of separate controllers; Excel report |
 | `cct-get-token` | `get_token.py` | Check that authentication works |
 | | `mock_test.py` | Local dry run of the command-runner pipeline with mocked HTTP |
 
-Supporting modules: `audit_rules.py`, `audit_engine.py`, `audit_report.py` (used by the settings audit), `auth.py`, `config.py`, `devices.py`, `device_power.py`, `task_status.py`, `sites.py`, and the version layer `catalyst_versions.py`, `catalyst_endpoints.py`, `catalyst_shapes.py`.
+Supporting modules: `audit_rules.py`, `audit_engine.py`, `audit_compare.py`, `audit_report.py` (used by the settings audit), `auth.py`, `config.py`, `devices.py`, `device_power.py`, `task_status.py`, `sites.py`, and the version layer `catalyst_versions.py`, `catalyst_endpoints.py`, `catalyst_shapes.py`.
 
 ## Install
 
@@ -180,7 +180,23 @@ Details:
 - **Output.** `settings_audit_TIMESTAMP.xlsx` (or `-o NAME`, prefixed with the location name when several run): `Summary`, `Matrix` (status per site and setting, colour coded), `Values` (observed values and inheritance), `Failures` (every `FAIL` and `ERROR` with the reason, found and expected values) and `Rules` (the classification used). Secrets (shared secrets, passwords, communities) are never read into the report. With `--all` or several `--controller` names each location is audited with its own baseline.
 - **Exit status.** `0` every check passed. `2` a `match` check failed, a required setting is not set, or a value could not be read. `1` the audit could not run (login, site list, unknown site, no baseline, bad config); with several locations the worst status is returned.
 
-The response bodies of the settings endpoints were written from the published API descriptions and have not been checked against a live controller; see [docs/api-compatibility.md](docs/api-compatibility.md#cross-site-settings-audit).
+The response bodies of the settings endpoints (also for the controller comparison) were written from the published API descriptions and have not been checked against a live controller; see [docs/api-compatibility.md](docs/api-compatibility.md#cross-site-settings-audit).
+
+#### Comparing controllers (Global-level settings)
+
+`--compare-controllers` audits separate Catalyst Center deployments against each other instead of the sites of one controller. Only each deployment's **Global** site settings are read (the same per-site endpoints, against the Global site). Site hierarchies, names and mappings are not used, so they may differ between deployments.
+
+```bash
+python settings_audit.py --compare-controllers --baseline-controller controller_a --all
+python settings_audit.py --compare-controllers --baseline-controller controller_a \
+    --controller controller_b --controller controller_c -o controller_audit
+```
+
+- `--baseline-controller NAME` (or `"baseline_controller"` in the config file) is the `NAME=` label in `controllers.env`. It is required, always included, and is the reference for every other controller. Other controllers come from `--controller` / `--all`; at least one is needed. There is no pairwise mode.
+- The rules are the same as above and `--config` overrides (`rules`, `delay`, `retries`) apply: deployment-specific values (NTP, AAA, DNS, DHCP, banner, ...) must only be set; fixed-value settings (telemetry switches, ...) must equal the baseline controller's value, or an explicit `expected`. `--baseline`, `--site` and `--type` are for site audits and are rejected here.
+- **Releases.** Each controller's release is detected (or pinned with `CATALYST_API_VERSION`) and shown in the Summary. A setting the release does not serve is `N/A`. When two controllers run different releases and the response of one side has no such field at all, the cell is `N/A` with a note, not a failure. Different values are failures whatever the releases. On the same release an absent field is treated as not set.
+- **Failures.** A controller that cannot be reached or logged in to, has no Global site, or fails on one endpoint produces `ERROR` cells; the others are still compared. If the baseline controller cannot be read, presence checks still run and match checks are `ERROR`.
+- **Output.** `controller_audit_TIMESTAMP.xlsx` (or `-o NAME`): `Summary` (baseline, counts, each controller's release and notes), `Matrix` (one row per setting, one column per controller, baseline first), `Values`, `Failures` (Setting, Controller, Status, Release, Rule, Reason, Found, Expected) and `Rules`. Pagination, retries, rate limiting, secret stripping and exit codes (0 / 2 / 1) are the same as for site audits.
 
 ### Building address / GPS update
 

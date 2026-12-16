@@ -202,7 +202,7 @@ def load_config(path):
         raise RulesError(f"config {path} is not valid JSON: {exc}") from None
     if not isinstance(data, dict):
         raise RulesError(f"config {path} must be a JSON object")
-    allowed = {"baseline", "sites", "types", "rules", "controllers", "delay", "retries"}
+    allowed = {"baseline", "baseline_controller", "sites", "types", "rules", "controllers", "delay", "retries"}
     extra = sorted(set(data) - allowed)
     if extra:
         raise RulesError(f"config has unknown key(s): {', '.join(extra)}")

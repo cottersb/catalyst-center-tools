@@ -29,6 +29,7 @@ cct-settings-audit = "settings_audit:main"
 
 [tool.setuptools]
 py-modules = [
+    "audit_compare",
     "audit_engine",
     "audit_report",
     "audit_rules",

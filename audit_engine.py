@@ -241,6 +241,7 @@ class Extracted:
     value: object = None
     inherited: tuple = None
     reason: str = ""
+    absent: bool = False  # no path of the rule exists in the response at all
 
 
 def extract(rule, observation, site_id):
@@ -250,7 +251,7 @@ def extract(rule, observation, site_id):
         return Extracted("error", reason=observation.message)
     value, section = catalyst_shapes.setting_value(observation.body, rule.paths, rule.pick)
     if value is None:
-        return Extracted("empty")
+        return Extracted("empty", absent=not catalyst_shapes.field_present(observation.body, rule.paths))
     return Extracted("value", value=value, inherited=catalyst_shapes.inherited_from(section, site_id))
 
 

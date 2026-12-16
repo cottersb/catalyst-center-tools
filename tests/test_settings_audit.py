@@ -820,5 +820,5 @@ def test_cli_list_settings(capsys):
 def test_entry_point_is_declared():
     text = open("pyproject.toml", encoding="utf-8").read()
     assert 'cct-settings-audit = "settings_audit:main"' in text
-    for module in ("audit_engine", "audit_report", "audit_rules", "settings_audit"):
+    for module in ("audit_compare", "audit_engine", "audit_report", "audit_rules", "settings_audit"):
         assert f'"{module}"' in text
