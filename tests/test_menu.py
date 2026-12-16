@@ -335,6 +335,12 @@ def audit_args(argv):
     return settings_audit.build_parser().parse_args(argv)
 
 
+def site_args(argv):
+    import site_audit
+
+    return site_audit.build_parser().parse_args(argv)
+
+
 def three_locations(monkeypatch, tmp_path):
     path = tmp_path / "controllers.env"
     write_controllers(path, ["controller_a", "controller_b", "controller_c"])
@@ -346,7 +352,7 @@ COMPARE, SITES_AUDIT = "7", "8"
 
 def test_audit_tools_are_listed_after_the_existing_ones():
     titles = [tool["title"] for tool in menu.TOOLS]
-    assert titles[6:] == ["Controller comparison", "Site settings audit"]
+    assert titles[6:] == ["Controller audit", "Site audit"]
     assert titles[:6][-1] == "Get token"
 
 
@@ -360,7 +366,7 @@ def test_controller_comparison_run_asks_for_the_baseline(monkeypatch, tmp_path):
     assert "Baseline controller (the reference)" in text
     assert "python settings_audit.py --baseline-controller controller_b --all" in text
     args = audit_args(calls[0][1])
-    assert args.baseline_controller == "controller_b" and args.all and not args.per_site
+    assert args.baseline_controller == "controller_b" and args.all 
     assert feed.remaining == []
 
 
@@ -404,9 +410,9 @@ def test_site_audit_run_asks_for_the_baseline_site():
     code, output, feed = run_menu([SITES_AUDIT, "1", "", "Global/site_a", "", QUIT], runner)
     assert code == 0
     assert "A value is required." in output
-    assert calls == [("settings_audit", ["--per-site", "--baseline", "Global/site_a"])]
-    args = audit_args(calls[0][1])
-    assert args.per_site and args.baseline == "Global/site_a"
+    assert calls == [("site_audit", ["--baseline", "Global/site_a"])]
+    args = site_args(calls[0][1])
+    assert args.baseline == "Global/site_a"
     assert feed.remaining == []
 
 
@@ -416,11 +422,11 @@ def test_site_audit_advanced_options():
     code, output, feed = run_menu(lines, runner)
     assert code == 0
     assert calls == [(
-        "settings_audit",
-        ["--per-site", "--baseline", "Global/site_a", "--site", "Global/Area/*",
+        "site_audit",
+        ["--baseline", "Global/site_a", "--site", "Global/Area/*",
          "--type", "area", "--type", "building", "-o", "out1"],
     )]
-    args = audit_args(calls[0][1])
+    args = site_args(calls[0][1])
     assert args.site == ["Global/Area/*"] and args.types == ["area", "building"]
     assert feed.remaining == []
 
@@ -431,14 +437,14 @@ def test_site_audit_advanced_with_a_config_file_can_leave_the_baseline_blank(tmp
     calls, runner = recording_runner()
     lines = [SITES_AUDIT, "3", str(cfg), "", "", "", "", "", "", QUIT]
     run_menu(lines, runner)
-    assert calls == [("settings_audit", ["--per-site", "--config", str(cfg)])]
+    assert calls == [("site_audit", ["--config", str(cfg)])]
 
 
 def test_site_audit_with_several_locations_offers_all_or_a_choice(monkeypatch, tmp_path):
     three_locations(monkeypatch, tmp_path)
     calls, runner = recording_runner()
     run_menu([SITES_AUDIT, "1", "Global/site_a", "1", "", QUIT], runner)
-    assert calls == [("settings_audit", ["--per-site", "--baseline", "Global/site_a", "--all"])]
+    assert calls == [("site_audit", ["--baseline", "Global/site_a", "--all"])]
 
 
 @pytest.mark.parametrize("tool", [COMPARE, SITES_AUDIT])

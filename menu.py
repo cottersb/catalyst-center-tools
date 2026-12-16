@@ -495,7 +495,7 @@ def form_compare_controllers(ui):
 def run_site_audit(ui):
     controllers = require_controllers(ui)
     baseline = ui.required("Baseline site (full name or id)")
-    args = ["--per-site", "--baseline", baseline]
+    args = ["--baseline", baseline]
     args.extend(controller_args(ui, controllers, allow_all=True))
     return args
 
@@ -507,7 +507,7 @@ def form_site_audit(ui):
         baseline = ui.optional("Baseline site (full name or id)", "from the config file")
     else:
         baseline = ui.required("Baseline site (full name or id)")
-    args = ["--per-site"]
+    args = []
     if baseline:
         args.extend(["--baseline", baseline])
     if config_file:
@@ -526,7 +526,7 @@ def form_site_audit(ui):
         for kind in types:
             args.extend(["--type", kind])
 
-    output = ui.optional("Output base name", "settings_audit_TIMESTAMP")
+    output = ui.optional("Output base name", "site_audit_TIMESTAMP")
     if output:
         args.extend(["-o", output])
     args.extend(controller_args(ui, controllers, allow_all=True))
@@ -642,12 +642,12 @@ TOOLS = (
         "advanced": run_read_only,
     },
     {
-        "title": "Controller comparison",
+        "title": "Controller audit",
         "module": "settings_audit",
         "script": "settings_audit.py",
         "summary": "Compare Global-level settings of separate controllers with a baseline controller.",
         "view": (
-            "Compare Global-level settings of separate controllers with a baseline controller. Read-only; writes Excel.",
+            "Compare Global-level settings of separate controllers with a baseline controller. Read-only; writes Excel. Same as cct-settings-audit.",
             "baseline controller — the reference, a NAME from controllers.env (required). Needs two or more controllers.",
             "controllers — All other controllers, or a checklist (Advanced). Run compares with all of them.",
             "Deployment specific settings (NTP, AAA, DNS, DHCP, banner, ...) only need to be set; on/off and fixed settings must match the baseline.",
@@ -658,17 +658,17 @@ TOOLS = (
         "advanced": form_compare_controllers,
     },
     {
-        "title": "Site settings audit",
-        "module": "settings_audit",
-        "script": "settings_audit.py",
+        "title": "Site audit",
+        "module": "site_audit",
+        "script": "site_audit.py",
         "summary": "Compare the sites of one controller with a baseline site.",
         "view": (
-            "Compare the sites of one controller with a baseline site. Read-only; writes Excel. Same as cct-site-audit.",
+            "Compare the sites of one controller with a baseline site. Read-only; writes Excel. Same as cct-site-audit. To compare controllers use Controller audit.",
             "baseline site — full name (Global/Area/Site) or id (required unless the config file sets one).",
             "config file — optional JSON with rule overrides, baseline and site filters (Advanced).",
             "sites — full names, ids or globs, one per line (default: every site).",
             "site types — area, building, floor (default: all).",
-            "output — base file name (default: settings_audit_TIMESTAMP).",
+            "output — base file name (default: site_audit_TIMESTAMP).",
             LOCATION_HELP,
         ),
         "run": run_site_audit,

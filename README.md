@@ -16,12 +16,12 @@ Runtime dependencies are `requests` and `openpyxl`, plus the standard library. U
 | `cct-check-redundancy` | `check_redundancy.py` | Role-aware uplink redundancy audit from CDP |
 | `cct-power-report` | `power_report.py` | PoE report with switch model and PSU columns, written to Excel |
 | `cct-update-buildings` | `update_buildings.py` | Export or mass-update building address / GPS from CSV (dry-run by default) |
-| `cct-settings-audit` | `settings_audit.py` | Compare the Global-level settings of separate controllers with a baseline controller (settings must be set, or match for fixed values); Excel report. Default mode |
-| `cct-site-audit` | `settings_audit.py --per-site` | The same checks across the sites of one controller against a baseline site |
+| `cct-settings-audit` | `settings_audit.py` | Compare the Global-level settings of separate controllers with a baseline controller (settings must be set, or match for fixed values); Excel report |
+| `cct-site-audit` | `site_audit.py` | The same checks across the sites of one controller against a baseline site; Excel report |
 | `cct-get-token` | `get_token.py` | Check that authentication works |
 | | `mock_test.py` | Local dry run of the command-runner pipeline with mocked HTTP |
 
-Supporting modules: `audit_rules.py`, `audit_engine.py`, `audit_compare.py`, `audit_report.py` (libraries of the settings audit; run `cct-settings-audit`, not these files), `auth.py`, `config.py`, `devices.py`, `device_power.py`, `task_status.py`, `sites.py`, and the version layer `catalyst_versions.py`, `catalyst_endpoints.py`, `catalyst_shapes.py`.
+Supporting modules: `audit_rules.py`, `audit_engine.py`, `audit_compare.py`, `audit_report.py`, `audit_cli.py`, `audit_console.py` (libraries of the audits; run `cct-settings-audit` or `cct-site-audit`, not these files), `auth.py`, `config.py`, `devices.py`, `device_power.py`, `task_status.py`, `sites.py`, and the version layer `catalyst_versions.py`, `catalyst_endpoints.py`, `catalyst_shapes.py`.
 
 ## Install
 
@@ -132,74 +132,73 @@ python power_report.py
 python power_report.py --site "Global/Area/Building" -o site_power
 ```
 
-### Settings audit
+### Settings audits
 
-Read-only. Run **`cct-settings-audit`** (the file `settings_audit.py`). The other `audit_*.py` files are libraries: running one directly only prints a pointer back here. The same tool is reachable from `cct-menu` (Controller comparison, Site settings audit).
+Read-only. There are two commands, each with its own script; they share the check rules, engine and report code. The other `audit_*.py` files are libraries: running one directly only prints a pointer back here. Both are reachable from `cct-menu` (Controller audit, Site audit).
 
 | Command | Compares | Reference |
 |---------|----------|-----------|
-| `cct-settings-audit` (default) | The **Global-level** settings of separate controllers (deployments in `controllers.env`) | `--baseline-controller NAME` |
-| `cct-site-audit` (same as `cct-settings-audit --per-site`) | The **sites** of one controller | `--baseline SITE` |
+| `cct-settings-audit` (`settings_audit.py`) | The **Global-level** settings of separate controllers (deployments in `controllers.env`) | `--baseline-controller NAME` |
+| `cct-site-audit` (`site_audit.py`) | The **sites** of one controller | `--baseline SITE` |
+
+The site options (`--per-site`, `--baseline`, `--site`, `--type`) no longer exist on `cct-settings-audit`; passing one prints a message pointing at `cct-site-audit`.
 
 ```bash
 cct-settings-audit --baseline-controller controller_a --all
 cct-settings-audit --baseline-controller controller_a --controller controller_b -o controller_audit
-cct-site-audit --baseline "Global/site_a" --type building -o settings_audit
+cct-site-audit --baseline "Global/site_a" --type building -o site_audit
 cct-settings-audit --list-settings        # the checks and how each is classified
 # from a checkout: python settings_audit.py --baseline-controller controller_a --all
+#                  python site_audit.py --baseline "Global/site_a"
 ```
 
-The console shows progress as it runs (per controller or site, endpoint and setting), then a summary and `Report: <path>`. With no or missing arguments it prints usage and what is missing. `--compare-controllers` is still accepted and means the default.
+The console shows progress as it runs (per controller or site, endpoint and setting), then a summary and `Report: <path>`. With no or missing arguments it prints usage and what is missing. `--compare-controllers` is still accepted and is a no-op.
 
-**Checks (both modes).** Each setting is checked one of two ways. The classification lives in one table, `DEFAULT_RULES` in `audit_rules.py`, and can be changed per run with `--config` (no code changes).
+**Checks (both commands).** Each setting is checked one of two ways. The classification lives in one table, `DEFAULT_RULES` in `audit_rules.py`, and can be changed per run with `--config` (no code changes).
 
 | Mode | Used for | Passes when | Fails when |
 |------|----------|-------------|------------|
-| `presence` | Values that differ per controller or site: AAA, DHCP, DNS, NTP servers, banner, time zone, image distribution servers, device credentials | The setting is set (a value inherited from a parent site counts as set in the per-site audit) | Not set. Different values are not a failure; they are shown in the report |
+| `presence` | Values that differ per controller or site: AAA, DHCP, DNS, NTP servers, banner, time zone, image distribution servers, device credentials | The setting is set (a value inherited from a parent site counts as set in the site audit) | Not set. Different values are not a failure; they are shown in the report |
 | `match` | Settings with no variable value: the telemetry switches (wired data collection, wireless telemetry, built-in SNMP trap and syslog servers, application visibility) | The value equals the baseline's value, or the rule's `expected` value | Any difference |
 | `ignore` | Anything you switch off. Off by default: HTTP(S) read/write credentials and the location server (3.2 and later only) | not read | never |
 
-Config file (JSON, see `audit.example.json`):
+Config files are JSON: `audit.example.json` for `cct-settings-audit` and `site_audit.example.json` for `cct-site-audit`.
 
 ```json
 {
   "baseline_controller": "controller_a",
-  "baseline": "Global/site_a",
-  "sites": ["Global/*"],
-  "types": ["area", "building"],
   "rules": {
     "banner": "ignore",
     "ntp.servers": "presence",
     "telemetry.wireless": {"mode": "match", "expected": true},
     "location_server": "presence"
   },
-  "controllers": {"controller_b": {"baseline": "Global/site_b"}},
   "delay": 0.1,
   "retries": 3
 }
 ```
 
-A rule is a mode string, or an object with `mode`, `expected` (match only; without it the baseline's value is the reference) and `paths` (dotted names inside the settings response, tried in order, for a release whose body differs). Command-line options override the file. `baseline_controller` is for the default mode; `baseline`, `sites`, `types` and `controllers.NAME` are for `--per-site`.
+A rule is a mode string, or an object with `mode`, `expected` (match only; without it the baseline's value is the reference) and `paths` (dotted names inside the settings response, tried in order, for a release whose body differs). Command-line options override the file. `baseline_controller` is for `cct-settings-audit`; `baseline`, `sites`, `types` and `controllers.NAME` (a per-controller baseline) are for `cct-site-audit`.
 
 Shared behaviour: the settings are read with the per-site endpoints and the version-aware registry; failures are recorded as `ERROR` cells and the run continues; requests are paced (`--delay`, default 0.1 s) and 429, 502, 503, 504 and connection errors are retried (`--retries`, default 3, `Retry-After` honoured, capped at 60 s); a 401 triggers one new login; secrets (shared secrets, passwords, communities) are never read into the report. Exit status: `0` every check passed, `2` a check failed, a required setting is not set or a value could not be read, `1` the audit could not run (usage, login, configuration).
 
-#### Comparing controllers (default)
+#### Comparing controllers (`cct-settings-audit`)
 
 Compares separate Catalyst Center deployments. Only each deployment's **Global** site settings are read (the per-site endpoints, against the Global site), so site hierarchies and names may differ between deployments and are never matched.
 
 - `--baseline-controller NAME` (or `"baseline_controller"` in the config) is the `NAME=` label in `controllers.env`. It is required, always included, and the reference for every other controller. The others come from `--controller` / `--all`; at least one is needed. There is no pairwise mode.
-- Deployment-specific values (NTP, AAA, DNS, DHCP, banner, ...) must only be set; fixed-value settings (telemetry switches, ...) must equal the baseline controller's value, or an explicit `expected`. `--baseline`, `--site` and `--type` belong to the per-site audit and are rejected here.
+- Deployment-specific values (NTP, AAA, DNS, DHCP, banner, ...) must only be set; fixed-value settings (telemetry switches, ...) must equal the baseline controller's value, or an explicit `expected`.
 - **Releases.** Each controller's release is detected (or pinned with `CATALYST_API_VERSION`) and shown in the Summary. A setting the release does not serve is `N/A`. When two controllers run different releases and the response of one side has no such field at all, the cell is `N/A` with a note, not a failure. Different values are failures whatever the releases. On the same release an absent field is treated as not set.
 - **Failures.** A controller that cannot be reached or logged in to, has no Global site, or fails on one endpoint produces `ERROR` cells; the others are still compared. If the baseline controller cannot be read, presence checks still run and match checks are `ERROR`. In the console a controller-wide failure is one line.
 - **Output.** `controller_audit_TIMESTAMP.xlsx` (or `-o NAME`): `Summary` (baseline, counts, each controller's release and notes), `Matrix` (one row per setting, one column per controller, baseline first), `Values`, `Failures` (Setting, Controller, Status, Release, Rule, Reason, Found, Expected) and `Rules`.
 
-#### Comparing sites (`--per-site` / `cct-site-audit`)
+#### Auditing sites (`cct-site-audit`)
 
-Compares the sites of one controller (with `--all` / `--controller`, each controller on its own) against a baseline site.
+Audits the sites of one controller (with `--all` / `--controller`, each controller on its own) against a baseline site.
 
 - **Sites.** `--baseline SITE` is a full name, unique name or id. `--site` takes full names, ids or globs (`Global/Area/*`), is repeatable, and defaults to every site; `--type area|building|floor` narrows it. The baseline is always read and listed first, even when it is outside the subset. The site list is read page by page (500 per page). Each site costs one request per settings endpoint, so restrict `--type` on large hierarchies. A baseline is required whenever a `match` rule has no `expected` value.
 - **Inheritance.** Settings are read with inherited values included. An inherited value counts as set and the report says `inherited from <site>` when the response names the source (`inheritedSiteId` / `inheritedSiteName`). A blank source means the setting is set on the site itself or the response did not say.
-- **Output.** `settings_audit_TIMESTAMP.xlsx` (or `-o NAME`, prefixed with the location name when several run): `Summary`, `Matrix` (status per site and setting, colour coded), `Values` (observed values and inheritance), `Failures` and `Rules`.
+- **Output.** `site_audit_TIMESTAMP.xlsx` (or `-o NAME`, prefixed with the location name when several run): `Summary`, `Matrix` (status per site and setting, colour coded), `Values` (observed values and inheritance), `Failures` and `Rules`.
 
 The response bodies of the settings endpoints were written from the published API descriptions and have not been checked against a live controller; see [docs/api-compatibility.md](docs/api-compatibility.md#cross-site-settings-audit).
 
@@ -235,7 +234,7 @@ scripts/install_hooks.sh
 ## Safety
 
 - `update_buildings.py` writes nothing unless `--commit` is passed.
-- `settings_audit.py` only reads settings: one GET per controller or site and endpoint.
+- `settings_audit.py` and `site_audit.py` only read settings: one GET per controller or site and endpoint.
 - `run_commands.py`, `check_cdp_isis.py` and `check_redundancy.py` use read-only CLI through the command runner; resync affects inventory only.
 - Scripts can touch many devices. Confirm scope before a live run, and prefer dry runs and mocks first.
 - Keep credentials in `.env` / `controllers.env` only. Exports and reports may contain inventory data and are gitignored by default; do not commit them.

@@ -88,7 +88,7 @@ Other differences found in the same comparison, not used by the tools:
 
 ## Cross-site settings audit
 
-`settings_audit.py` (`cct-settings-audit` and `cct-site-audit`, see the README) reads the endpoints above through
+`settings_audit.py` and `site_audit.py` (`cct-settings-audit` and `cct-site-audit`, see the README) reads the endpoints above through
 `call_variants`, once per site and endpoint, with the query `_inherited=true` so
 settings inherited from a parent site are returned. Rules, response paths and
 their default classification are in `audit_rules.py`; the body helpers are in

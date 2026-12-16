@@ -520,14 +520,14 @@ def test_cli_baseline_from_config(cli, tmp_path, capsys):
     ([], "--baseline-controller NAME is required"),
     (["--baseline-controller", "nope", "--all"], "is not configured"),
     (["--baseline-controller", "controller_a", "--all", "--site", "Global/x"],
-     "apply to the per-site audit"),
+     "belong to the site audit"),
     (["--baseline-controller", "controller_a", "--all", "--baseline", "x"],
-     "apply to the per-site audit"),
+     "belong to the site audit"),
     (["--baseline-controller", "controller_a", "--all", "--type", "building"],
-     "apply to the per-site audit"),
+     "belong to the site audit"),
     (["--per-site", "--baseline-controller", "controller_a", "--all"],
-     "belongs to the controller comparison"),
-    (["--per-site", "--compare-controllers", "--all"], "cannot be combined"),
+     "belong to the site audit"),
+    (["--per-site", "--compare-controllers", "--all"], "belong to the site audit"),
     (["--baseline-controller", "controller_a", "--controller", "nope"], "Unknown controller"),
     (["--baseline-controller", "controller_a"], "Multiple controllers are configured"),
     (["--baseline-controller", "controller_a", "--controller", "controller_a"],
@@ -560,7 +560,7 @@ def test_cli_missing_baseline_lists_the_configured_controllers(cli, capsys):
     two_controllers(add)
     run(["--all"])
     err = capsys.readouterr().err
-    assert "--per-site" in err and "cct-site-audit" in err
+    assert "--baseline-controller" in err and "cct-site-audit" in err
 
 
 def test_cli_login_failure_on_one_controller_still_writes_report(cli, tmp_path, capsys):
