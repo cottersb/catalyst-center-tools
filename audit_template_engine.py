@@ -35,7 +35,7 @@ import audit_template_rules as rules_mod
 import catalyst_endpoints
 import catalyst_shapes
 import catalyst_versions
-from audit_engine import AuditClient, AuditError, Observation
+from audit_engine import AuditError, Observation, read, reply_json, reply_problem
 
 PRESENT, MISSING, EXTRA, ERROR, NA = "PRESENT", "MISSING", "EXTRA", "ERROR", "N/A"
 SAME, DIFFERS, LOW = "SAME", "DIFFERS", "LOW"
@@ -47,53 +47,6 @@ PROJECT_LIST_LIMIT = 8
 
 
 # --- requests -------------------------------------------------------------------
-
-
-def _problem(response):
-    """Observation for a reply that is not a usable 2xx."""
-    status = response.status_code
-    if catalyst_endpoints.is_missing(response):
-        return Observation("na", message=f"endpoint not served (HTTP {status})")
-    if not 200 <= status < 300:
-        detail = audit_engine._api_message(response)
-        return Observation("error", message=f"HTTP {status}" + (f": {detail}" if detail else ""))
-    return None
-
-
-def _json(response):
-    try:
-        return Observation("ok", body=response.json())
-    except ValueError:
-        return Observation("error", message="response was not JSON")
-
-
-def read(client, operation, params_for, *, missing_is_na=True, **path_params):
-    """
-    GET one operation through the version registry. Never raises.
-
-    params_for(variant, offset) gives the query for the variant that answers
-    (offset is the 1-based first record of a page). Returns (Observation,
-    variant); the observation's body is the parsed first page.
-    """
-    controller = client.controller
-    try:
-        response, variant = catalyst_endpoints.call_variants(
-            controller, operation,
-            lambda url, v: client.get(url, params=params_for(v, catalyst_endpoints.PAGE_START)),
-            **path_params,
-        )
-    except catalyst_endpoints.EndpointUnavailable as exc:
-        return Observation("na", message=str(exc)), None
-    except requests.exceptions.RequestException as exc:
-        return Observation("error", message=f"request failed ({type(exc).__name__})"), None
-    except Exception as exc:
-        return Observation("error", message=f"{type(exc).__name__}: {str(exc)[:160]}"), None
-    bad = _problem(response)
-    if bad is not None:
-        if bad.status == "na" and not missing_is_na:
-            bad = Observation("error", message=bad.message.replace("endpoint not served", "not found"))
-        return bad, variant
-    return _json(response), variant
 
 
 def read_all(client, operation, params_for, **path_params):
@@ -115,10 +68,10 @@ def read_all(client, operation, params_for, **path_params):
                 response = client.get(url, params=params_for(variant, offset))
             except requests.exceptions.RequestException as exc:
                 return Observation("error", message=f"request failed ({type(exc).__name__})"), variant
-            bad = _problem(response)
+            bad = reply_problem(response)
             if bad is not None:
                 return Observation("error", message=bad.message), variant
-            parsed = _json(response)
+            parsed = reply_json(response)
             if parsed.status != "ok":
                 return parsed, variant
             page = catalyst_shapes.listing(parsed.body)
@@ -301,20 +254,11 @@ def collect(controller, names, *, login, delay, retries, timeout, entry, log):
     """
     source = Source(controller, entry)
     code = controller.name
-    log(f"  {controller.name}: logging in")
-    try:
-        token = login(controller)
-    except Exception as exc:
-        entry.note = f"login failed: {str(exc)[:160]}"
-        log(f"  {controller.name}: {entry.note}")
-        return source
-    source.version = controller.version
-    entry.release = f"{source.version.text} ({source.version.source})"
-    log(f"  {controller.name}: release {entry.release}")
-    source.client = AuditClient(
-        controller, token, delay=delay, retries=retries, timeout=timeout,
-        refresh=lambda: login(controller),
+    source.client, source.version = audit_engine.open_client(
+        controller, entry, login=login, delay=delay, retries=retries, timeout=timeout, log=log,
     )
+    if source.client is None:
+        return source
 
     log(f"  {controller.name}: finding project {' / '.join(names)}")
     project, message, unserved = _find_project(source.client, names)
@@ -344,12 +288,6 @@ def collect(controller, names, *, login, delay, retries, timeout, entry, log):
     entry.ok = True
     log(f"  {controller.name}: {len(records)} template(s)")
     return source
-
-
-def _same_release(left, right):
-    if left.version is None or right.version is None:
-        return True
-    return catalyst_versions.compare(left.version.number, right.version.number) == 0
 
 
 def _read_content(source, key):
@@ -425,7 +363,7 @@ def _compare_one(result, base, source, key):
     cell.digest = content.short_hash(other_content.digest)
     differences, notes = content.compare_content(
         base_content, other_content,
-        same_release=_same_release(base, source),
+        same_release=catalyst_versions.same_release(base.version, source.version),
         max_diff_lines=result.max_diff_lines,
         base_label=f"{base.entry.name} (baseline) {base.listing[key]['name']}",
         other_label=f"{name} {cell.name}",

@@ -834,3 +834,39 @@ def test_entry_point_is_declared():
     assert 'cct-settings-audit = "settings_audit:main"' in text
     for module in ("audit_compare", "audit_engine", "audit_report", "audit_rules", "settings_audit", "site_audit"):
         assert f'"{module}"' in text
+
+
+def test_open_client_records_a_failed_login_on_the_entry():
+    class Entry:
+        note = ""
+        release = ""
+
+    def refuse(controller):
+        raise Exception("Failed to obtain token: refused")
+
+    entry = Entry()
+    lines = []
+    client, version = audit_engine.open_client(
+        controller_for("3.1.6"), entry, login=refuse, delay=0, retries=0, timeout=5, log=lines.append,
+    )
+    assert client is None and version is None
+    assert entry.note == "login failed: Failed to obtain token: refused"
+    assert entry.release == ""
+    assert lines[-1] == f"  lab: {entry.note}"
+
+
+def test_open_client_sets_the_release_and_wires_the_refresh():
+    class Entry:
+        note = ""
+        release = ""
+
+    tokens = iter(["first", "second"])
+    entry = Entry()
+    client, version = audit_engine.open_client(
+        controller_for("3.1.6"), entry, login=lambda c: next(tokens),
+        delay=0, retries=1, timeout=5, log=lambda *_: None,
+    )
+    assert entry.release == "3.1.6 (override)"
+    assert version.text == "3.1.6"
+    assert client.token == "first"
+    assert client.refresh() == "second"

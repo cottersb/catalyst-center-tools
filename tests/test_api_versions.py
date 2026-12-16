@@ -697,3 +697,12 @@ def test_paginate_uses_one_based_offsets_and_stops_on_short_page():
 def test_paginate_stops_after_an_exact_empty_page():
     pages = {1: [1, 2], 3: []}
     assert paginate(lambda offset, limit: pages[offset], limit=2) == [1, 2]
+
+
+def test_same_release_treats_an_unknown_side_as_the_same():
+    from catalyst_versions import ApiVersion, same_release
+
+    a = ApiVersion((3, 1, 6), source="detected")
+    assert same_release(a, ApiVersion((3, 1, 6, 0), source="override"))
+    assert not same_release(a, ApiVersion((3, 2, 3)))
+    assert same_release(None, a) and same_release(a, None)

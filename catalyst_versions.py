@@ -85,6 +85,13 @@ class ApiVersion:
         return any(compare(self.number, parse_version(r)) == 0 for r in SUPPORTED_RELEASES)
 
 
+def same_release(left, right):
+    """True when two ApiVersions are the same release. An unknown (None) side counts as the same."""
+    if left is None or right is None:
+        return True
+    return compare(left.number, right.number) == 0
+
+
 def nearest_release(number):
     releases = sorted(parse_version(r) for r in SUPPORTED_RELEASES)
     chosen = releases[0]

@@ -25,7 +25,7 @@ import config
 from auth import auth_headers
 
 
-def _location_attributes(site):
+def location_attributes(site):
     """
     Extract Location attributes from additionalInfo.
 
@@ -64,7 +64,7 @@ def parse_building(site):
     elif site.get("parentName"):
         parent_name = site.get("parentName") or ""
 
-    attrs = _location_attributes(site)
+    attrs = location_attributes(site)
 
     def _num(value):
         if value is None or value == "":

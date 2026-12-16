@@ -18,7 +18,7 @@ import audit_engine
 import audit_rules
 import catalyst_versions
 import sites as sites_api
-from audit_engine import NA, AuditClient, AuditError, AuditResult, Cell, Extracted
+from audit_engine import NA, AuditError, AuditResult, Cell, Extracted
 
 GLOBAL_NAME = "Global"
 
@@ -55,15 +55,9 @@ def find_global(all_sites):
     raise AuditError(f"the {GLOBAL_NAME} site was not found")
 
 
-def _same_release(left, right):
-    if left is None or right is None:
-        return True
-    return catalyst_versions.compare(left.number, right.number) == 0
-
-
 def judge_across(rule, extracted, baseline, is_baseline, subject, version, baseline_version):
     """judge() plus the cross-release rules (see the module docstring)."""
-    comparable = _same_release(version, baseline_version)
+    comparable = catalyst_versions.same_release(version, baseline_version)
     if not is_baseline and not comparable and extracted.status == "empty" and extracted.absent:
         return _not_comparable(
             rule, subject,
@@ -110,27 +104,17 @@ def collect_global(controller, rules, *, login, delay, retries, timeout, entry, 
     Never raises: a controller that cannot be read yields error values for
     every rule and a note on its entry. Returns (values, version or None).
     """
-    log(f"  {controller.name}: logging in")
-    try:
-        token = login(controller)
-    except Exception as exc:
-        entry.note = f"login failed: {str(exc)[:160]}"
-        log(f"  {controller.name}: {entry.note}")
+    client, version = audit_engine.open_client(
+        controller, entry, login=login, delay=delay, retries=retries, timeout=timeout, log=log,
+    )
+    if client is None:
         return _failed(rules, entry.note), None
-
-    version = controller.version
-    entry.release = f"{version.text} ({version.source})"
     if not version.tested:
         entry.note = "not a tested release"
-    log(f"  {controller.name}: release {entry.release}")
 
-    client = AuditClient(
-        controller, token, delay=delay, retries=retries, timeout=timeout,
-        refresh=lambda: login(controller),
-    )
     log(f"  {controller.name}: finding the {GLOBAL_NAME} site")
     try:
-        all_sites = sites_api.get_sites(token, name=GLOBAL_NAME, controller=controller)
+        all_sites = sites_api.get_sites(client.token, name=GLOBAL_NAME, controller=controller)
         root = find_global([s for s in all_sites if isinstance(s, dict) and s.get("id")])
     except AuditError as exc:
         entry.note = str(exc)
