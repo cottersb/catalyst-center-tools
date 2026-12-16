@@ -13,6 +13,7 @@ Python utilities that call **Cisco Catalyst Center / DNA Center** APIs (auth tok
 | `devices.py` | Paginated device UUID listing (`limit` max 500, offset 1-based) |
 | `device_power.py` | Built-in PoE report (CSV), Power Remaining, inventory model, PSU equipment and PID |
 | `power_report.py` | Excel export of that report (site defaults to Global; `--site` overrides) |
+| `menu.py` | Numbered stdlib prompt: Run, View options, or Advanced. Calls each tool's `main(argv)`. Direct CLIs stay as they are |
 | `run_commands.py` | Command-runner: batch submit, collect results, optional resync+retry; CLI export |
 | `task_status.py` | Task poll + result file download |
 | `sites.py` | Get/update site hierarchy (buildings) via Intent API 2.3.7.9 |
@@ -46,7 +47,9 @@ Python utilities that call **Cisco Catalyst Center / DNA Center** APIs (auth tok
 - Each block needs `CATALYST_IP` and either `CATALYST_AUTH_HEADER` or both `CATALYST_USERNAME` and `CATALYST_PASSWORD`. `NAME` is required when there is more than one block. One block may omit `NAME` and use the host. `CATALYST_PORT` defaults to 443. `CATALYST_VERIFY_SSL` defaults to false on each block.
 - One configured controller runs with no extra flag. Several require `--controller NAME` (repeatable) or `--all`. Passing both runs only the named subset. Do not make `--all` the default.
 - Read-only tools that accept both flags: `get_token.py`, `run_commands.py`, `check_cdp_isis.py`, `check_redundancy.py`, `power_report.py`.
-- `update_buildings.py` accepts one `--controller NAME` and has no `--all`. Do not fan it out across locations.
+- `menu.py` is the numbered prompt for `run_commands.py`, `check_cdp_isis.py`, `check_redundancy.py`, `power_report.py`, `update_buildings.py`, and `get_token.py`. `mock_test.py` is not listed. It calls that module's `main(argv)` and does not change the direct CLI. Quit is the last number on the first screen. Back is the last number on later screens, including checklists (enter that number alone). Do not add letter shortcuts such as `b` or `q`. Run uses today's CLI defaults. View options prints the parameters and does not run. Advanced asks for each setting, prints the equivalent command, and starts only after `Run this?`. Known values are a numbered list. Conflicting settings are one choice. Free values are a text line. Enter keeps the bracketed default.
+- `menu.py` reads `NAME` from `controllers.env`. With several locations it asks for All locations or a numbered checklist of those names. It does not default to `--all`. One configured controller skips the prompt.
+- `update_buildings.py` accepts one `--controller NAME` and has no `--all`. Do not fan it out across locations. The menu asks for one `NAME` and does not offer every location. Run exports `buildings_current.csv`. Apply is only under Advanced, stays a dry-run unless Commit is checked, and Commit asks once more before writing.
 - A failed login is reported for that location and the loop continues. The process exit code is the worst result: any code other than 0 or 2, then findings code 2, then 0. `check_redundancy.py` still returns 1 when a device is below the uplink minimum.
 - Output files keep today's names when one location is selected (`cdp_isis_gaps_<timestamp>`, `redundancy_<timestamp>`, `switch_power_<timestamp>`, `dnac_inventory_<timestamp>`), including when the user passed `-o`. When more than one location is selected, prefix the file name with `NAME` (`austin_cdp_isis_gaps_<timestamp>.csv`). The prefix is the location name, not the IP.
 - HTTP helpers take an optional `controller` and use `config.active` when it is omitted. They read URLs from that object at call time. Do not rebind `from config import devices_url` between locations; those names are fixed at import.
@@ -75,6 +78,7 @@ Python utilities that call **Cisco Catalyst Center / DNA Center** APIs (auth tok
 - Prefer extending `tests/conftest.py` fixtures (`make_mock_requests`, `make_mock_task_requests`) over live network tests.
 - For a full local dry-run without pytest: `python mock_test.py`
 - Do not require a live Catalyst Center instance or a real `.env` for unit tests.
+- `tests/test_menu.py` drives `menu.py` with a scripted prompt and a fake `main`. It must not read a real `.env` or `controllers.env`.
 
 ## Safety / ops
 
@@ -86,7 +90,7 @@ Python utilities that call **Cisco Catalyst Center / DNA Center** APIs (auth tok
 
 After any update to runtime files, rebuild `catalyst-center-tools.tar.gz` in the project root before finishing. `*.tar.gz` is gitignored. Include only:
 
-`auth.py`, `config.py`, `devices.py`, `device_power.py`, `get_token.py`, `task_status.py`, `sites.py`, `run_commands.py`, `check_cdp_isis.py`, `check_redundancy.py`, `update_buildings.py`, `power_report.py`, `requirements.txt`, `README.md`, `LICENSE`, `buildings.csv.example`, `.env.example`, `controllers.env.example`.
+`auth.py`, `config.py`, `devices.py`, `device_power.py`, `get_token.py`, `task_status.py`, `sites.py`, `run_commands.py`, `check_cdp_isis.py`, `check_redundancy.py`, `update_buildings.py`, `power_report.py`, `menu.py`, `requirements.txt`, `README.md`, `LICENSE`, `buildings.csv.example`, `.env.example`, `controllers.env.example`.
 
 Prefix paths with `catalyst-center-tools/`. Leave out `tests/`, `mock_test.py`, `AGENTS.md`, caches, `.env`, `controllers.env`, and the tarball itself. `.env.example` and `controllers.env.example` are placeholders only. Do not pack a real `CATALYST_AUTH_HEADER`, username, or password.
 

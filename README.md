@@ -16,6 +16,7 @@ No Catalyst Center SDK and no `python-dotenv` — runtime is **`requests`** plus
 | `update_buildings.py` | Mass-update building address / GPS from CSV (dry-run by default) |
 | `power_report.py` | Built-in PoE report to Excel, plus switch model and PSU columns |
 | `get_token.py` | Quick auth token check |
+| `menu.py` | Prompt to run a tool, view its options, or set them and run |
 | `mock_test.py` | Local dry-run of command-runner pipeline (monkeypatched HTTP) |
 
 Supporting modules: `auth.py`, `config.py`, `devices.py`, `device_power.py`, `task_status.py`, `sites.py`.
@@ -82,6 +83,22 @@ echo -n 'username:password' | base64
 ```
 
 ## Usage
+
+### Menu
+
+```bash
+python menu.py
+```
+
+Pick a tool by number, then **Run** (today's defaults), **View options**, or **Advanced**. Quit is the last number on the first screen. Back is the last number on every screen after that. A checklist takes comma-separated numbers, and Back on that screen is the last number entered by itself. Press Enter to keep the default shown in brackets.
+
+Advanced asks for each setting. Known values are a numbered list. Settings that conflict are a single choice. Anything you have to type is a text line. `Run this?` and the buildings Commit question are the only yes/no prompts.
+
+When `controllers.env` has more than one location, the menu prints each block's `NAME`. Choose **All locations**, or enter the numbers of the names to run. One configured controller skips that prompt. Buildings asks for a single `NAME` and does not offer every location.
+
+Apply for buildings stays a dry-run unless Commit is checked. Commit asks once more before anything is written.
+
+Each script still runs on its own, for example `python power_report.py --site "Global/Area/Building"`.
 
 ### Command runner
 
@@ -168,6 +185,7 @@ python mock_test.py
 
 ```text
 auth.py / config.py / devices.py / device_power.py / task_status.py / sites.py
+menu.py
 run_commands.py
 check_cdp_isis.py
 check_redundancy.py

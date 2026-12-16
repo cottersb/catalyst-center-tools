@@ -1,0 +1,636 @@
+"""
+Interactive menu for the Catalyst Center tools.
+
+`python menu.py` asks which tool to run, then Run, View options, or Advanced.
+Each tool is still a normal CLI: this menu builds the same arguments and calls
+that module's main().
+"""
+
+import importlib
+import shlex
+import sys
+from pathlib import Path
+
+import config
+
+
+class QuitMenu(Exception):
+    """The operator left the menu."""
+
+
+class Cancelled(Exception):
+    """The operator backed out of the current prompt."""
+
+
+CDP_MARKERS = ("EN", "IN", "CP", "BN", "DS", "DP", "DH")
+REDUNDANCY_MARKERS = ("EN", "IN", "CP", "BN", "DS")
+
+LOCATION_HELP = (
+    "locations — one configured controller is used automatically. "
+    "Several: All locations, or NAME values from controllers.env."
+)
+
+
+def format_num(value):
+    """Render 15.0 as 15 and leave other numbers alone."""
+    number = float(value)
+    if number.is_integer():
+        return str(int(number))
+    return str(value)
+
+
+def format_command(script, argv):
+    """Shell-shaped command for the operator to read. No secrets are included."""
+    parts = ["python", script, *argv]
+    return " ".join(shlex.quote(str(part)) for part in parts)
+
+
+class Prompter:
+    """Numbered prompts. input_fn and output_fn make the loop testable."""
+
+    def __init__(self, input_fn=None, output_fn=None):
+        self.input_fn = input_fn or input
+        self.output_fn = output_fn or print
+
+    def say(self, text=""):
+        self.output_fn(text)
+
+    def ask(self, prompt):
+        try:
+            return self.input_fn(prompt).strip()
+        except EOFError:
+            self.say("")
+            raise QuitMenu()
+
+    def choose(self, title, labels, *, default_index=None, allow_back=False):
+        """Ask for one entry. Returns the selected index. Back is the last number."""
+        while True:
+            self.say("")
+            if title:
+                self.say(title)
+            for index, label in enumerate(labels, start=1):
+                self.say(f"  {index}. {label}")
+            back_number = None
+            if allow_back:
+                back_number = len(labels) + 1
+                self.say(f"  {back_number}. Back")
+            if default_index is None:
+                prompt = "Choice: "
+            else:
+                prompt = f"Choice [{default_index + 1}]: "
+            raw = self.ask(prompt)
+            if raw == "" and default_index is not None:
+                return default_index
+            if raw.isdigit():
+                number = int(raw)
+                if back_number is not None and number == back_number:
+                    raise Cancelled()
+                if 1 <= number <= len(labels):
+                    return number - 1
+            self.say("Enter a number from the list.")
+
+    def choose_many(self, title, labels, *, empty_means="none", minimum=0, allow_back=True):
+        """
+        Checkbox-style prompt.
+
+        Enter selects every label when empty_means is "all", otherwise none.
+        Typed numbers are comma-separated. The result keeps catalog order.
+        Back is the last number and is not a selection.
+        """
+        while True:
+            self.say("")
+            self.say(title)
+            for index, label in enumerate(labels, start=1):
+                self.say(f"  {index}. {label}")
+            back_number = None
+            if allow_back:
+                back_number = len(labels) + 1
+                self.say(f"  {back_number}. Back")
+            if empty_means == "all":
+                hint = "comma-separated numbers, Enter for all"
+            else:
+                hint = "comma-separated numbers, Enter for none"
+            raw = self.ask(f"Included ({hint}): ")
+            parts = [part.strip() for part in raw.split(",") if part.strip()]
+            if back_number is not None and parts == [str(back_number)]:
+                raise Cancelled()
+            if back_number is not None and str(back_number) in parts:
+                self.say(f"Enter {back_number} alone to go back.")
+                continue
+            if raw == "":
+                chosen = list(labels) if empty_means == "all" else []
+            else:
+                chosen = _parse_indexes(raw, labels)
+                if chosen is None:
+                    self.say("Enter one or more numbers from the list, separated by commas.")
+                    continue
+            if len(chosen) < minimum:
+                self.say(f"Select at least {minimum}.")
+                continue
+            return chosen
+
+    def text(self, label, default):
+        raw = self.ask(f"{label} [{default}]: ")
+        if raw == "":
+            return default
+        return raw
+
+    def optional(self, label, blank):
+        """Empty input returns "" so the caller can keep the tool's default."""
+        return self.ask(f"{label} [{blank}]: ")
+
+    def lines(self, label, default_display):
+        """
+        One value per line. A blank first line returns [] (caller keeps the default).
+        A later blank line ends the list.
+        """
+        self.say("")
+        self.say(label)
+        self.say(f"Default if left empty: {default_display}")
+        self.say("One per line. A blank line finishes.")
+        collected = []
+        first = True
+        while True:
+            raw = self.ask("> ")
+            if raw == "":
+                if first:
+                    return []
+                return collected
+            collected.append(raw)
+            first = False
+
+    def existing_file(self, label, *, required=False):
+        while True:
+            if required:
+                raw = self.ask(f"{label}: ")
+            else:
+                raw = self.ask(f"{label} [none]: ")
+            if raw == "":
+                if required:
+                    self.say("Enter a file path.")
+                    continue
+                return ""
+            if _is_file(raw):
+                return raw
+            self.say(f"File not found: {raw}")
+
+    def number(self, label, default, *, kind=int, low=None, positive=False):
+        while True:
+            raw = self.ask(f"{label} [{format_num(default)}]: ")
+            if raw == "":
+                return default
+            try:
+                value = kind(raw)
+            except ValueError:
+                self.say("Enter a number.")
+                continue
+            if positive and value <= 0:
+                self.say("Enter a number greater than 0.")
+                continue
+            if low is not None and value < low:
+                self.say(f"Enter a number of {format_num(low)} or more.")
+                continue
+            return value
+
+    def confirm(self, message, *, default_yes=False, only_y=False):
+        suffix = "[Y/n]" if default_yes else "[y/N]"
+        raw = self.ask(f"{message} {suffix}: ")
+        if only_y:
+            return raw.lower() == "y"
+        if default_yes:
+            return raw.lower() not in ("n", "no")
+        return raw.lower() in ("y", "yes")
+
+    def pause(self):
+        self.ask("Press Enter to continue: ")
+
+
+def _is_file(path):
+    return Path(path).is_file()
+
+
+def _parse_indexes(raw, labels):
+    picked = set()
+    parts = [part.strip() for part in raw.split(",")]
+    parts = [part for part in parts if part]
+    if not parts:
+        return None
+    for part in parts:
+        if not part.isdigit():
+            return None
+        number = int(part)
+        if number < 1 or number > len(labels):
+            return None
+        picked.add(number - 1)
+    return [labels[index] for index in range(len(labels)) if index in picked]
+
+
+def require_controllers(ui):
+    try:
+        controllers = config.load_controllers()
+    except (config.ControllerConfigError, config.ControllerSelectionError) as exc:
+        ui.say(f"Error: {exc}")
+        raise Cancelled() from exc
+    if not controllers:
+        ui.say("Error: No Catalyst Center controllers are configured.")
+        raise Cancelled()
+    return controllers
+
+
+def controller_args(ui, controllers, *, allow_all):
+    """
+    Flags for the selected locations.
+
+    One controller adds nothing. Several read-only tools offer All locations
+    or a checklist of NAME values. Buildings offers the names only.
+    """
+    if len(controllers) == 1:
+        ui.say(f"Location: {controllers[0].name}")
+        return []
+
+    names = [controller.name for controller in controllers]
+    title = "Configured locations: " + ", ".join(names)
+    if not allow_all:
+        index = ui.choose(title, names, allow_back=True)
+        return ["--controller", names[index]]
+
+    choice = ui.choose(
+        title,
+        ["All locations", "Choose locations"],
+        allow_back=True,
+    )
+    if choice == 0:
+        return ["--all"]
+
+    picked = ui.choose_many(
+        "Select locations",
+        names,
+        empty_means="none",
+        minimum=1,
+        allow_back=True,
+    )
+    args = []
+    for name in picked:
+        args.extend(["--controller", name])
+    return args
+
+
+def _changed(value, default):
+    return float(value) != float(default)
+
+
+def marker_args(ui, known):
+    selected = ui.choose_many(
+        "Hostname markers",
+        list(known),
+        empty_means="all",
+        minimum=1,
+        allow_back=True,
+    )
+    extra_line = ui.optional("Additional markers (comma-separated)", "none")
+    extras = [part.strip() for part in extra_line.split(",") if part.strip()]
+    if not extras and selected == list(known):
+        return []
+    return ["--markers", ",".join(selected + extras)]
+
+
+def retry_args(ui):
+    """Retry conflicts with skipping retry, so this is one choice."""
+    choice = ui.choose(
+        "Failed devices",
+        ["Retry failed devices", "Do not retry"],
+        default_index=0,
+        allow_back=True,
+    )
+    if choice == 1:
+        return ["--no-retry"]
+    wait = ui.number("Seconds to wait after resync", 15, kind=float, low=0)
+    retries = ui.number("Max retries", 1, kind=int, low=0)
+    args = []
+    if _changed(wait, 15):
+        args.extend(["--resync-wait", format_num(wait)])
+    if _changed(retries, 1):
+        args.extend(["--max-retries", str(retries)])
+    return args
+
+
+def common_run_args(ui, output_blank, controllers, *, allow_all=True):
+    output = ui.optional("Output base name", output_blank)
+    batch = ui.number("Batch size", 20, kind=int, low=1)
+    timeout = ui.number("Timeout seconds", 180, kind=float, positive=True)
+    args = []
+    if output:
+        args.extend(["-o", output])
+    if _changed(batch, 20):
+        args.extend(["--batch-size", str(batch)])
+    if _changed(timeout, 180):
+        args.extend(["--timeout", format_num(timeout)])
+    args.extend(retry_args(ui))
+    args.extend(controller_args(ui, controllers, allow_all=allow_all))
+    return args
+
+
+def run_read_only(ui, *, allow_all=True):
+    controllers = require_controllers(ui)
+    return controller_args(ui, controllers, allow_all=allow_all)
+
+
+def form_commands(ui):
+    controllers = require_controllers(ui)
+    commands = ui.lines(
+        "Commands",
+        "show version, show inventory (ignored when a commands file is set and this stays empty)",
+    )
+    commands_file = ui.existing_file("Commands file", required=False)
+    args = list(commands)
+    if commands_file:
+        args.extend(["-f", commands_file])
+    args.extend(
+        common_run_args(ui, "dnac_inventory_TIMESTAMP", controllers, allow_all=True)
+    )
+    return args
+
+
+def form_cdp(ui):
+    controllers = require_controllers(ui)
+    args = marker_args(ui, CDP_MARKERS)
+    args.extend(
+        common_run_args(ui, "cdp_isis_gaps_TIMESTAMP", controllers, allow_all=True)
+    )
+    return args
+
+
+def form_redundancy(ui):
+    controllers = require_controllers(ui)
+    args = marker_args(ui, REDUNDANCY_MARKERS)
+    uplinks = ui.number("Minimum uplinks", 2, kind=int, low=1)
+    if _changed(uplinks, 2):
+        args.extend(["--min-uplinks", str(uplinks)])
+    args.extend(
+        common_run_args(ui, "redundancy_TIMESTAMP", controllers, allow_all=True)
+    )
+    return args
+
+
+def form_power(ui):
+    controllers = require_controllers(ui)
+    site = ui.text("Site", "Global")
+    timeout = ui.number("Timeout seconds", 600, kind=float, positive=True)
+    output = ui.optional("Output base name", "switch_power_TIMESTAMP")
+    args = []
+    if site != "Global":
+        args.extend(["--site", site])
+    if _changed(timeout, 600):
+        args.extend(["--timeout", format_num(timeout)])
+    if output:
+        args.extend(["-o", output])
+    args.extend(controller_args(ui, controllers, allow_all=True))
+    return args
+
+
+def run_buildings(ui):
+    controllers = require_controllers(ui)
+    args = ["export", "-o", "buildings_current.csv"]
+    args.extend(controller_args(ui, controllers, allow_all=False))
+    return args
+
+
+def form_buildings(ui):
+    controllers = require_controllers(ui)
+    choice = ui.choose("Buildings", ["Export", "Apply"], allow_back=True)
+    if choice == 0:
+        output = ui.text("Output CSV", "buildings_current.csv")
+        args = ["export", "-o", output]
+        args.extend(controller_args(ui, controllers, allow_all=False))
+        return args
+
+    path = ui.existing_file("Input CSV", required=True)
+    selected = ui.choose_many(
+        "Apply options",
+        [
+            "Commit (write updates)",
+            "Force (send even when nothing changed)",
+            "Do not wait for each task",
+        ],
+        empty_means="none",
+        minimum=0,
+        allow_back=True,
+    )
+    args = ["apply", "-i", path]
+    if "Commit (write updates)" in selected:
+        args.append("--commit")
+    if "Force (send even when nothing changed)" in selected:
+        args.append("--force")
+    if "Do not wait for each task" in selected:
+        args.append("--no-wait")
+    ctrl = controller_args(ui, controllers, allow_all=False)
+    args.extend(ctrl)
+    if "--commit" in args:
+        if len(controllers) == 1:
+            name = controllers[0].name
+        else:
+            name = ctrl[-1]
+        message = f"This will update sites on {name}. Continue?"
+        if not ui.confirm(message, only_y=True):
+            ui.say("Not started.")
+            raise Cancelled()
+    return args
+
+
+TOOLS = (
+    {
+        "title": "Run commands",
+        "module": "run_commands",
+        "script": "run_commands.py",
+        "summary": "Run read-only CLI commands on devices and export the results.",
+        "view": (
+            "Run read-only CLI commands on devices and export the results.",
+            "commands — one per line (default: show version, show inventory).",
+            "commands file — optional text file. May be combined with typed commands.",
+            "Leaving commands empty uses the defaults, unless a commands file is set.",
+            "output — base file name (default: dnac_inventory_TIMESTAMP).",
+            "batch size — devices per command-runner batch (default: 20).",
+            "timeout — seconds to wait for each task (default: 180).",
+            "retry — retry failed devices (default), or do not retry.",
+            "resync wait — seconds after inventory resync (default: 15). Asked only when retrying.",
+            "max retries — extra rounds after the first run (default: 1). Asked only when retrying.",
+            LOCATION_HELP,
+        ),
+        "run": run_read_only,
+        "advanced": form_commands,
+    },
+    {
+        "title": "CDP / ISIS check",
+        "module": "check_cdp_isis",
+        "script": "check_cdp_isis.py",
+        "summary": "Flag in-scope CDP peers that have no matching ISIS neighbor.",
+        "view": (
+            "Flag in-scope CDP peers that have no matching ISIS neighbor.",
+            "markers — EN, IN, CP, BN, DS, DP, DH (default: all). Extra markers are a text line.",
+            "output — base file name (default: cdp_isis_gaps_TIMESTAMP).",
+            "batch size — devices per command-runner batch (default: 20).",
+            "timeout — seconds to wait for each task (default: 180).",
+            "retry — retry failed devices (default), or do not retry.",
+            "resync wait — seconds after inventory resync (default: 15). Asked only when retrying.",
+            "max retries — extra rounds after the first run (default: 1). Asked only when retrying.",
+            LOCATION_HELP,
+        ),
+        "run": run_read_only,
+        "advanced": form_cdp,
+    },
+    {
+        "title": "Uplink redundancy",
+        "module": "check_redundancy",
+        "script": "check_redundancy.py",
+        "summary": "Check role-aware uplink counts from CDP.",
+        "view": (
+            "Check role-aware uplink counts from CDP.",
+            "markers — EN, IN, CP, BN, DS (default: all). Extra markers are a text line.",
+            "minimum uplinks — qualifying uplink peers required (default: 2).",
+            "output — base file name (default: redundancy_TIMESTAMP).",
+            "batch size — devices per command-runner batch (default: 20).",
+            "timeout — seconds to wait for each task (default: 180).",
+            "retry — retry failed devices (default), or do not retry.",
+            "resync wait — seconds after inventory resync (default: 15). Asked only when retrying.",
+            "max retries — extra rounds after the first run (default: 1). Asked only when retrying.",
+            LOCATION_HELP,
+        ),
+        "run": run_read_only,
+        "advanced": form_redundancy,
+    },
+    {
+        "title": "Power report",
+        "module": "power_report",
+        "script": "power_report.py",
+        "summary": "Write the PoE report to Excel with model and PSU columns.",
+        "view": (
+            "Write the PoE report to Excel with model and PSU columns.",
+            "site — report location scope (default: Global).",
+            "timeout — seconds to wait for the report (default: 600).",
+            "output — base file name (default: switch_power_TIMESTAMP).",
+            LOCATION_HELP,
+        ),
+        "run": run_read_only,
+        "advanced": form_power,
+    },
+    {
+        "title": "Buildings",
+        "module": "update_buildings",
+        "script": "update_buildings.py",
+        "summary": "Export building address and GPS, or apply a CSV.",
+        "view": (
+            "Export building address and GPS, or apply a CSV.",
+            "Run exports to buildings_current.csv.",
+            "Advanced chooses Export or Apply. Apply needs a CSV, so it is not on Run.",
+            "export output — CSV path (default: buildings_current.csv).",
+            "apply input — CSV of corrections (required).",
+            "Commit — write updates. Off by default. Checking it asks before anything is written.",
+            "Force — send updates even when no field changes (default: off).",
+            "Do not wait — skip polling each update task (default: off).",
+            "location — one NAME from controllers.env. This tool does not run every location.",
+        ),
+        "run": run_buildings,
+        "advanced": form_buildings,
+    },
+    {
+        "title": "Get token",
+        "module": "get_token",
+        "script": "get_token.py",
+        "summary": "Log in and print the token.",
+        "view": (
+            "Log in and print the token.",
+            "The token is printed.",
+            LOCATION_HELP,
+        ),
+        "run": run_read_only,
+        "advanced": run_read_only,
+    },
+)
+
+
+def default_runner(module_name, argv):
+    module = importlib.import_module(module_name)
+    result = module.main(list(argv))
+    if result is None:
+        return 0
+    return int(result)
+
+
+def launch(ui, tool, argv, runner, *, confirm):
+    """Print the command, optionally confirm, then call the tool. True if it ran."""
+    ui.say("")
+    ui.say(format_command(tool["script"], argv))
+    if confirm and not ui.confirm("Run this?", default_yes=True):
+        ui.say("Not started.")
+        return False
+    try:
+        code = runner(tool["module"], argv)
+        if code is None:
+            code = 0
+        code = int(code)
+    except Exception as exc:
+        ui.say(f"Error: {exc}")
+        code = 1
+    ui.say(f"Exit code: {code}")
+    ui.pause()
+    return True
+
+
+def tool_session(ui, tool, runner):
+    while True:
+        try:
+            index = ui.choose(
+                f"{tool['title']} — {tool['summary']}",
+                ["Run", "View options", "Advanced", "Back"],
+            )
+        except Cancelled:
+            return
+        if index == 3:
+            return
+        if index == 1:
+            ui.say("")
+            ui.say("Options")
+            for line in tool["view"]:
+                ui.say(line)
+            continue
+        try:
+            argv = tool["advanced" if index == 2 else "run"](ui)
+        except Cancelled:
+            continue
+        if launch(ui, tool, argv, runner, confirm=(index == 2)):
+            return
+
+
+def interact(ui, runner):
+    titles = [tool["title"] for tool in TOOLS]
+    while True:
+        try:
+            index = ui.choose(
+                "Catalyst Center Tools",
+                titles + ["Quit"],
+            )
+        except QuitMenu:
+            return 0
+        if index == len(TOOLS):
+            return 0
+        tool_session(ui, TOOLS[index], runner)
+
+
+def run_menu(input_fn=None, output_fn=None, runner=None):
+    """Prompt until the operator quits. Returns 0."""
+    ui = Prompter(input_fn=input_fn, output_fn=output_fn)
+    run = runner or default_runner
+    try:
+        return interact(ui, run)
+    except QuitMenu:
+        return 0
+
+
+def main(argv=None):
+    """Open the menu. Direct script CLIs are unchanged."""
+    del argv
+    return run_menu()
+
+
+if __name__ == "__main__":
+    sys.exit(main() or 0)
