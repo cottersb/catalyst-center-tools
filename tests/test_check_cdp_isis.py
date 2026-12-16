@@ -181,3 +181,36 @@ def test_command_runner_options_are_identical_across_the_runner_tools():
             (args.batch_size, args.timeout, args.no_retry, args.resync_wait, args.max_retries)
         )
     assert defaults == [(20, 180.0, False, 15.0, 1)] * 3
+
+
+def _run_gap_check(monkeypatch, tmp_path, *flags):
+    import check_cdp_isis
+    from config import Controller
+
+    devices = [{"id": "uuid-1", "hostname": "LOCAL-EN-01"}, {"id": "uuid-2", "hostname": "SW-BN-02"}]
+    record = {
+        "deviceUuid": "uuid-1",
+        "commandResponses": {
+            "SUCCESS": {"show cdp neighbors detail": CDP_DETAIL, "show isis neighbors": ISIS},
+            "FAILURE": {},
+        },
+    }
+    controller = Controller("lab", "lab.example.test", 443, "Basic x", False)
+    monkeypatch.setattr(check_cdp_isis, "login", lambda c: "tok")
+    monkeypatch.setattr(check_cdp_isis, "scoped_inventory", lambda token, c, markers: devices)
+    monkeypatch.setattr(check_cdp_isis, "run_commands_for_args", lambda *a, **k: [record])
+    monkeypatch.chdir(tmp_path)
+    args = check_cdp_isis.build_parser().parse_args(["-o", "gaps", *flags])
+    return check_cdp_isis._run_one(args, controller, False)
+
+
+def test_gaps_are_results_and_exit_two_only_when_strict(monkeypatch, tmp_path, capsys):
+    assert _run_gap_check(monkeypatch, tmp_path) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "Audit complete: 1 finding reported (see the gap list above). Exit status 0."
+    )
+    assert _run_gap_check(monkeypatch, tmp_path, "--fail-on-findings") == 2
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "Exit status 2: findings reported (see the gap list above)"
+    )
+    assert _run_gap_check(monkeypatch, tmp_path, "--strict") == 2

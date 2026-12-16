@@ -19,9 +19,10 @@ be read or is ambiguous), N/A (the release does not serve the endpoint). One
 failing controller or template is an ERROR and the run continues. Requests use
 the pacing, retry and re-login of audit_engine.AuditClient.
 
-Exit status of a result: 2 when anything is a FAIL or ERROR finding (naming,
-missing, extra, differing content, unreadable data), else 0. LOW findings
-(differing default values) are reported but do not change it.
+Findings of a result: anything that is a FAIL or ERROR finding (naming,
+missing, extra, differing content, unreadable data). LOW findings (differing
+default values) are reported but are not findings. A run exits 0 whatever it
+finds, 2 with --fail-on-findings, and 1 when no controller could be read.
 """
 
 from dataclasses import dataclass, field
@@ -171,8 +172,23 @@ class TemplateAuditResult:
         return counts
 
     @property
-    def exit_status(self):
-        return 2 if self.problems() else 0
+    def has_findings(self):
+        return bool(self.problems())
+
+    @property
+    def finding_count(self):
+        return sum(1 for f in self.problems() if f.kind != "error")
+
+    @property
+    def error_count(self):
+        return sum(1 for f in self.problems() if f.kind == "error")
+
+    @property
+    def unusable(self):
+        """True when no controller's templates could be read (and not just N/A everywhere)."""
+        if any(entry.ok for entry in self.entries):
+            return False
+        return not all(entry.na for entry in self.entries)
 
     @property
     def requests_made(self):

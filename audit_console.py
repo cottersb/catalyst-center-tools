@@ -22,17 +22,65 @@ def say(message=""):
     print(message, flush=True)
 
 
-EXIT_MEANING = {
-    0: "no findings",
-    1: "could not run",
-}
+STRICT_HELP = (
+    "Exit with status 2 when the run reports findings or errors (for automation and CI). "
+    "By default a completed run exits 0: findings are results, not failures."
+)
 
 
-def exit_line(status, report_sheets="the Failures sheet of the report"):
-    """The closing line that says what the exit status means."""
+def add_strict_argument(parser):
+    """--fail-on-findings (alias --strict): the opt-in that restores exit status 2."""
+    parser.add_argument(
+        "--fail-on-findings", "--strict", dest="fail_on_findings", action="store_true", help=STRICT_HELP,
+    )
+
+
+def run_status(parts, strict=False):
+    """
+    Exit status of a completed run. `parts` have .unusable, .has_findings.
+
+    1 when a part could not be read at all, else 2 when strict and anything was
+    reported, else 0.
+    """
+    if any(part.unusable for part in parts):
+        return 1
+    if strict and any(part.has_findings for part in parts):
+        return 2
+    return 0
+
+
+def findings_status(found, strict=False):
+    """Exit status of a completed run of a tool with no unreadable parts."""
+    return 2 if found and strict else 0
+
+
+def _plural(count, word):
+    return f"{count} {word}" + ("" if count == 1 else "s")
+
+
+def exit_line(status, report_sheets="the Failures sheet of the report", *, findings=0, errors=0,
+              strict=False):
+    """
+    The closing line that says what the exit status means.
+
+    Without --fail-on-findings a completed run is "Audit complete" with exit
+    status 0, whatever it reports. With it, the status says whether anything
+    was reported.
+    """
+    if status == 1:
+        return "Exit status 1: could not run"
     if status == 2:
         return f"Exit status 2: findings reported (see {report_sheets})"
-    return f"Exit status {status}: {EXIT_MEANING.get(status, 'see above')}"
+    if strict:
+        return "Exit status 0: no findings"
+    reported = []
+    if findings:
+        reported.append(_plural(findings, "finding"))
+    if errors:
+        reported.append(_plural(errors, "error"))
+    if not reported:
+        return "Audit complete: no findings. Exit status 0."
+    return f"Audit complete: {' and '.join(reported)} reported (see {report_sheets}). Exit status 0."
 
 
 def fail(parser, message, *hints):

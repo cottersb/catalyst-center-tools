@@ -79,7 +79,7 @@ def test_compare_every_release_pair(world, baseline_release, other_release):
         ("controller_b", "dns.servers"),
         ("controller_b", "telemetry.wired_data_collection"),
     }
-    assert result.exit_status == 2
+    assert result.has_findings
 
 
 @pytest.mark.parametrize("release", RELEASES)
@@ -89,7 +89,7 @@ def test_identical_controllers_pass(world, release):
     add("controller_b", release, ntp=("ntp5.example.com",))
     result = compare(world)
     assert result.problems() == []
-    assert result.exit_status == 0
+    assert not result.has_findings
     assert result.counts()[PASS] == 2 * len(result.rules)
 
 
@@ -157,7 +157,7 @@ def test_field_absent_on_another_release_is_not_a_failure(world):
     assert cell(result, "controller_b", "dhcp.servers").status == NA
     assert cell(result, "controller_b", "telemetry.wireless").status == PASS
     assert result.problems() == []
-    assert result.exit_status == 0
+    assert not result.has_findings
 
 
 def test_field_absent_on_the_same_release_still_fails(world):
@@ -236,7 +236,7 @@ def test_login_failure_is_an_error_and_the_run_continues(world):
     entries = {e.name: e for e in result.entries}
     assert entries["controller_b"].note.startswith("login failed")
     assert entries["controller_b"].release == ""
-    assert result.exit_status == 2
+    assert result.has_findings
 
 
 def test_baseline_login_failure_leaves_presence_checks_working(world):
@@ -403,12 +403,24 @@ def test_cli_compare_exit_status_and_output(compare_cli, tmp_path, capsys):
     code = run(["--baseline-controller", "controller_a", "--all",
                 "--delay", "0", "-o", "xdeploy"])
     out = capsys.readouterr().out
-    assert code == 2
+    assert code == 0
     assert "Baseline controller controller_a; controllers compared: 2" in out
     assert "controller_b (compared): release 3.2.3 (override)" in out
     assert "FAIL 1" in out
     assert "controller_b: telemetry.wired_data_collection: differs from baseline: found false, expected true" in out
     assert (tmp_path / "xdeploy.xlsx").is_file()
+
+
+def test_cli_compare_strict_exits_two_on_findings(compare_cli, capsys):
+    add, _c, _d, run = compare_cli
+    two_controllers(add)
+    for flag in ("--fail-on-findings", "--strict"):
+        code = run(["--baseline-controller", "controller_a", "--all", "--delay", "0", flag])
+        out = capsys.readouterr().out
+        assert code == 2
+        assert out.splitlines()[-1] == (
+            "Exit status 2: findings reported (see the Failures sheet of the report)"
+        )
 
 
 def test_cli_compare_clean_exits_zero(compare_cli, capsys):
@@ -506,9 +518,13 @@ def test_cli_login_failure_on_one_controller_still_writes_report(compare_cli, tm
     code = run(["--baseline-controller", "controller_a", "--all",
                 "--delay", "0", "-o", "partial"], tokens=tokens)
     out = capsys.readouterr().out
-    assert code == 2
+    assert code == 0
+    assert "Audit complete: 17 errors reported" in out
     assert "controller_c (compared): release unknown - login failed: login refused" in out
     assert (tmp_path / "partial.xlsx").is_file()
+    strict = run(["--baseline-controller", "controller_a", "--all", "--delay", "0",
+                  "--fail-on-findings", "-o", "partial"], tokens=tokens)
+    assert strict == 2
 
 
 def test_cli_site_audit_mode_is_unchanged(compare_cli, capsys):

@@ -50,7 +50,7 @@ LEGEND = (
     (MISSING, "on the baseline but not on this controller."),
     (EXTRA, "on this controller but not on the baseline."),
     (DIFFERS, "content differs from the baseline (see the Content diffs sheet)."),
-    (LOW, "only default values differ. Reported; does not change the exit status."),
+    (LOW, "only default values differ. Reported; not counted as a finding."),
     (ERROR, "could not be read or is ambiguous; see the Failures sheet."),
     (NA, "not compared because the release does not serve the field or endpoint."),
 )

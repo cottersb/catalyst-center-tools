@@ -121,7 +121,7 @@ def test_every_release_pair(template_world, baseline_release, other_release):
     assert cell(result, "core", "ABCD").status == PRESENT
     (diff,) = [d for d in result.diffs if d.difference.aspect == "body"]
     assert "+ntp server time-b.example.test" in diff.difference.diff
-    assert result.exit_status == 2
+    assert result.has_findings
 
 
 @pytest.mark.parametrize("release", RELEASES)
@@ -133,7 +133,7 @@ def test_identical_controllers_with_different_site_codes_pass(template_world, re
         peer.add(name)
     result = audit(template_world)
     assert result.problems() == []
-    assert result.exit_status == 0
+    assert not result.has_findings
     assert result.counts()["matched"] == 2
 
 
@@ -233,7 +233,7 @@ def test_an_operation_without_a_path_for_the_release_is_na(template_world, monke
     result = audit(template_world)
     assert all(e.na for e in result.entries)
     assert result.problems() == []
-    assert result.exit_status == 0
+    assert not result.has_findings
 
 
 def test_baseline_that_does_not_serve_the_templates_is_na_not_a_failure(template_world):
@@ -260,7 +260,7 @@ def test_missing_project_is_an_error_and_the_run_continues(template_world):
     assert cell(result, "core", "IJKL").status == ERROR
     assert ("content", "Core") in kinds(result, "EFGH")
     assert ("error", "") in kinds(result, "IJKL")
-    assert result.exit_status == 2
+    assert result.has_findings
 
 
 def test_candidate_project_names_pick_the_one_that_exists(template_world):
@@ -318,8 +318,19 @@ def test_baseline_that_cannot_be_read_stops_comparison_but_not_the_run(template_
     assert cell(result, "core", "EFGH").status == PRESENT
     assert "baseline could not be read" in cell(result, "core", "EFGH").note
     assert [f.kind for f in result.problems() if f.controller == "ABCD"] == ["error"]
-    assert result.exit_status == 2
+    assert result.has_findings
     assert not [c for c in peer.calls if c[0].startswith(DETAILS)]
+
+
+def test_a_run_where_no_controller_could_be_read_is_unusable(template_world):
+    standard(template_world)
+
+    def login(controller):
+        raise Exception("no route")
+
+    result = audit(template_world, login=login)
+    assert result.unusable and result.has_findings
+    assert not audit(template_world).unusable
 
 
 def test_a_template_that_cannot_be_read_is_an_error_cell(template_world):
@@ -369,7 +380,7 @@ def test_default_value_differences_are_low_and_do_not_fail_the_run(template_worl
     result = audit(template_world)
     assert cell(result, "core", "EFGH").content == LOW
     assert result.problems() == []
-    assert result.exit_status == 0
+    assert not result.has_findings
     assert result.counts()["low"] == 1
 
 
@@ -554,6 +565,6 @@ def test_exit_status_counts_only_failures_and_errors(template_world):
     base.add("Core")
     peer.add("Core")
     result = audit(template_world)
-    assert result.exit_status == 0
+    assert not result.has_findings
     result.findings.append(engine.Finding("content", "FAIL", "EFGH"))
-    assert result.exit_status == 2
+    assert result.has_findings

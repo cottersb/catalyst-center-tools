@@ -26,6 +26,10 @@ Examples
   python check_redundancy.py
   python check_redundancy.py -o redundancy_report
   python check_redundancy.py --min-uplinks 2 --no-retry
+
+Exit status: 0 the check completed (devices below the minimum are results, not
+failures), 1 it could not run. With --fail-on-findings (--strict) a run that
+finds devices below the minimum exits 2 instead, for automation.
 """
 
 from __future__ import annotations
@@ -33,6 +37,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+import audit_console
 import config
 from auth import login
 from check_cdp_isis import (
@@ -320,6 +325,7 @@ def build_parser():
         metavar="N",
         help=f"Minimum qualifying uplink CDP peers (default: {DEFAULT_MIN_UPLINKS})",
     )
+    audit_console.add_strict_argument(p)
     add_runner_arguments(p)
     config.add_controller_arguments(p)
     return p
@@ -399,8 +405,11 @@ def _run_one(args, controller, multiple):
         else:
             print("All audited devices meet the minimum uplink count.")
 
-        # 2 = findings, as in the other audits; 1 is reserved for "could not run"
-        return 2 if fails else 0
+        status = audit_console.findings_status(bool(fails), args.fail_on_findings)
+        print(audit_console.exit_line(
+            status, "the lists above", findings=len(fails), strict=args.fail_on_findings,
+        ))
+        return status
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1

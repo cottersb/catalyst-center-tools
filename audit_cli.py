@@ -53,6 +53,7 @@ def add_common_arguments(parser, output_help):
         action="store_true",
         help="Print the checks and how each is classified, then exit.",
     )
+    audit_console.add_strict_argument(common)
     return common
 
 

@@ -31,6 +31,7 @@ class ControllerEntry:
     note: str = ""
     requests: int = 0
     retried: int = 0
+    ok: bool = False  # logged in and the Global site was read
 
 
 @dataclass
@@ -38,6 +39,10 @@ class CompareResult(AuditResult):
     """AuditResult whose "sites" are controllers (one pseudo site each)."""
 
     entries: list = field(default_factory=list)
+
+    @property
+    def unusable(self):
+        return not any(entry.ok for entry in self.entries)
 
 
 def subject_for(controller):
@@ -125,6 +130,7 @@ def collect_global(controller, rules, *, login, delay, retries, timeout, entry, 
         log(f"  {controller.name}: {entry.note}")
         return _failed(rules, entry.note), version
 
+    entry.ok = True
     observations = {}
     values = {}
     for rule in rules:

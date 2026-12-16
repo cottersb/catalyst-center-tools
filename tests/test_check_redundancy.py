@@ -148,7 +148,7 @@ def test_analyze_records_from_command_runner_payload():
     assert all(r["link_type"] == "uplink" for r in link_rows)
 
 
-def _run_redundancy(monkeypatch, tmp_path, cdp_text):
+def _run_redundancy(monkeypatch, tmp_path, cdp_text, *flags):
     import check_redundancy
     from config import Controller
 
@@ -159,19 +159,27 @@ def _run_redundancy(monkeypatch, tmp_path, cdp_text):
     monkeypatch.setattr(check_redundancy, "scoped_inventory", lambda token, c, markers: [device])
     monkeypatch.setattr(check_redundancy, "run_commands_for_args", lambda *a, **k: [record])
     monkeypatch.chdir(tmp_path)
-    args = check_redundancy.build_parser().parse_args(["-o", "out"])
+    args = check_redundancy.build_parser().parse_args(["-o", "out", *flags])
     return check_redundancy._run_one(args, controller, False)
 
 
-def test_findings_exit_with_2_and_a_clean_run_with_0(monkeypatch, tmp_path):
+def test_findings_exit_zero_unless_strict_and_a_clean_run_with_0(monkeypatch, tmp_path, capsys):
     one_uplink = (
         "Device ID: SITE-IN-01\nInterface: GigabitEthernet1/0/1,  "
         "Port ID (outgoing port): GigabitEthernet1/0/2\n"
     )
-    assert _run_redundancy(monkeypatch, tmp_path, one_uplink) == 2
+    assert _run_redundancy(monkeypatch, tmp_path, one_uplink) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "Audit complete: 1 finding reported (see the lists above). Exit status 0."
+    )
+    assert _run_redundancy(monkeypatch, tmp_path, one_uplink, "--fail-on-findings") == 2
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "Exit status 2: findings reported (see the lists above)"
+    )
     two_uplinks = one_uplink + (
         "-------------------------\nDevice ID: SITE-IN-02\nInterface: GigabitEthernet1/0/3,  "
         "Port ID (outgoing port): GigabitEthernet1/0/4\n"
     )
     assert _run_redundancy(monkeypatch, tmp_path, two_uplinks) == 0
+    assert _run_redundancy(monkeypatch, tmp_path, two_uplinks, "--strict") == 0
     assert (tmp_path / "out_summary.csv").is_file()

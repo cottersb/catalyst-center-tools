@@ -441,8 +441,22 @@ class AuditResult:
         return [c for c in self.all_cells() if c.status in (FAIL, ERROR)]
 
     @property
-    def exit_status(self):
-        return 2 if self.problems() else 0
+    def has_findings(self):
+        """Anything that fails a check or could not be read (what --fail-on-findings acts on)."""
+        return bool(self.problems())
+
+    @property
+    def finding_count(self):
+        return sum(1 for c in self.all_cells() if c.status == FAIL)
+
+    @property
+    def error_count(self):
+        return sum(1 for c in self.all_cells() if c.status == ERROR)
+
+    @property
+    def unusable(self):
+        """True when nothing could be read, so there is no usable report."""
+        return False
 
 
 # --- run ------------------------------------------------------------------------
