@@ -145,6 +145,7 @@ class TemplateAuditResult:
     baseline: str
     naming_rules: tuple
     max_diff_lines: int = content.DEFAULT_MAX_DIFF_LINES
+    ignore: object = rules_mod.DEFAULT_IGNORE
     entries: list = field(default_factory=list)
     keys: list = field(default_factory=list)  # (match key, display name)
     cells: dict = field(default_factory=dict)  # (match key, controller) -> Cell
@@ -194,6 +195,7 @@ class Source:
     listing: dict = field(default_factory=dict)  # match key -> record
     duplicates: dict = field(default_factory=dict)  # match key -> [names]
     cache: dict = field(default_factory=dict)  # match key -> (TemplateContent or None, message)
+    ignore: object = rules_mod.DEFAULT_IGNORE
 
 
 def _record(summary, code):
@@ -247,12 +249,13 @@ def _find_project(client, names):
     return found[0], "", False
 
 
-def collect(controller, names, *, login, delay, retries, timeout, entry, log):
+def collect(controller, names, *, login, delay, retries, timeout, entry, log,
+            ignore=rules_mod.DEFAULT_IGNORE):
     """
     Log in, find the project and list its templates. Never raises: a failure
     sets entry.note and leaves entry.ok false.
     """
-    source = Source(controller, entry)
+    source = Source(controller, entry, ignore=ignore)
     code = controller.name
     source.client, source.version = audit_engine.open_client(
         controller, entry, login=login, delay=delay, retries=retries, timeout=timeout, log=log,
@@ -307,7 +310,7 @@ def _read_content(source, key):
         if detail is None:
             result = (None, "empty template reply")
         else:
-            result = (content.parse_details(detail, source.controller.name), "")
+            result = (content.parse_details(detail, source.controller.name, source.ignore), "")
     source.cache[key] = result
     return result
 
@@ -433,7 +436,8 @@ def _compare_controller(result, base, source, log):
 def run_template_audit(baseline, others, projects, naming_rules, *, login,
                        delay=audit_engine.DEFAULT_DELAY, retries=audit_engine.DEFAULT_RETRIES,
                        timeout=audit_engine.DEFAULT_TIMEOUT,
-                       max_diff_lines=content.DEFAULT_MAX_DIFF_LINES, log=print):
+                       max_diff_lines=content.DEFAULT_MAX_DIFF_LINES, ignore=rules_mod.DEFAULT_IGNORE,
+                       log=print):
     """
     Compare the templates of others with the baseline controller's.
 
@@ -450,6 +454,7 @@ def run_template_audit(baseline, others, projects, naming_rules, *, login,
 
     result = TemplateAuditResult(
         baseline=baseline.name, naming_rules=tuple(naming_rules), max_diff_lines=max_diff_lines,
+        ignore=ignore,
     )
     sources = []
     base = None
@@ -460,7 +465,7 @@ def run_template_audit(baseline, others, projects, naming_rules, *, login,
         log(f"[{index + 1}/{len(ordered)}] {controller.name}" + (" (baseline)" if is_baseline else ""))
         source = collect(
             controller, projects[controller.name], login=login, delay=delay, retries=retries,
-            timeout=timeout, entry=entry, log=log,
+            timeout=timeout, entry=entry, log=log, ignore=ignore,
         )
         sources.append(source)
         if not source.entry.ok:

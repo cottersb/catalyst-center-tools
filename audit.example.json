@@ -8,6 +8,7 @@
   },
   "template_projects": ["Example Project"],
   "template_naming": {"site_code_in_name": "forbid"},
+  "template_ignore": {"ip_addresses": true, "patterns": []},
   "controllers": {
     "EFGH": {"template_projects": ["Example Project Legacy"]}
   },

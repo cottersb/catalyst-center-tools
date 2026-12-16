@@ -1,49 +1,14 @@
 """settings_audit.py --templates / --templates-only: arguments, console output, exit codes."""
 
 import json
-from urllib.parse import urlparse
 
 import pytest
-import requests
 from openpyxl import load_workbook
 
 import settings_audit
-from audit_helpers import PROJECT, Deployment, TemplateServer
+from audit_helpers import PROJECT, TOKEN, Deployment, FederationWorld
 
 pytestmark = pytest.mark.usefixtures("no_sleep")
-
-TOKEN = "TOKEN-VALUE-0123456789"
-
-
-class FederationWorld:
-    def __init__(self, monkeypatch, tmp_path):
-        self.monkeypatch, self.tmp_path = monkeypatch, tmp_path
-        self.servers, self.deployments, self.blocks = {}, {}, []
-        monkeypatch.setenv("CATALYST_CONTROLLERS_FILE", str(tmp_path / "controllers.env"))
-        monkeypatch.setattr(settings_audit, "get_token", lambda controller: TOKEN)
-        monkeypatch.setattr(requests, "get", self._route)
-
-    def add(self, code, release="3.1.6", project=PROJECT, env_project=True, **kwargs):
-        lines = [
-            f"NAME={code}", f"CATALYST_IP={code.lower()}.example.test", "CATALYST_USERNAME=admin",
-            "CATALYST_PASSWORD=change-me", f"CATALYST_API_VERSION={release}",
-        ]
-        if env_project:
-            lines.append(f"TEMPLATE_PROJECT={project}")
-        self.blocks.append("\n".join(lines))
-        self.servers[code] = TemplateServer(release, code, project=project, **kwargs)
-        self.deployments[code] = Deployment(release, f"gid-{code}")
-        (self.tmp_path / "controllers.env").write_text("\n\n".join(self.blocks) + "\n", encoding="utf-8")
-        return self.servers[code]
-
-    def _route(self, url, **kwargs):
-        code = urlparse(url).hostname.split(".")[0].upper()
-        if "/template-programmer/" in url:
-            return self.servers[code].get(url, **kwargs)
-        return self.deployments[code].get(url, **kwargs)
-
-    def out(self, name="report"):
-        return str(self.tmp_path / name)
 
 
 @pytest.fixture
@@ -268,7 +233,8 @@ def test_templates_run_with_the_settings_in_one_run_and_one_workbook(fleet, caps
         i for i, l in enumerate(lines) if l.startswith("CLI templates: baseline controller ABCD")
     )
     assert "PASS " in out and "Naming 0  Missing 0  Extra 0  Content 0  Errors 0" in out
-    assert lines[-1] == f"Report: {fleet.out()}.xlsx"
+    assert lines[-4] == f"Report: {fleet.out()}.xlsx"
+    assert lines[-1] == "Exit status 0: no findings"
     assert out.count("Report:") == 1
     assert any("/template-programmer/" in path for path, _ in a.calls)
     book = load_workbook(fleet.tmp_path / "report.xlsx")

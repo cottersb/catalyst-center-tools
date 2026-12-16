@@ -30,6 +30,17 @@ VERSION_NOTE = (
     "Template content is read for the latest committed version of each template "
     "(latestVersion=true). A template with no committed version is compared as saved."
 )
+def normalization_note(result):
+    return (
+        f"Before comparing, hashing and diffing, template bodies and parameter defaults have "
+        f"these masked: {result.ignore.describe()}. Addresses are shown as {rules_mod.IP_PLACEHOLDER}, "
+        f"so differences in IP addresses alone are not reported."
+        if result.ignore.ip_addresses else
+        f"Before comparing, hashing and diffing, template bodies and parameter defaults have "
+        f"these masked: {result.ignore.describe()}. IP addresses are compared as written."
+    )
+
+
 KEY_NOTE = (
     "Match key: the template name without the controller's own site code (its NAME), "
     "compared ignoring case and the separators - _ . and space."
@@ -129,6 +140,7 @@ def _summary_rows(result, standalone):
         ("Template retries", result.retried),
         ("Template version compared", VERSION_NOTE),
         ("Matching", KEY_NOTE),
+        ("Content normalization", normalization_note(result)),
     ]
     return rows
 
@@ -262,10 +274,13 @@ def add_template_sheets(workbook, result, *, failures_title, rules_title):
     rules_sheet = workbook.create_sheet(rules_title)
     write_table(
         rules_sheet,
-        ["Naming rule", "Description", "Mode"],
+        ["Rule", "Description", "Mode"],
         [
             (key, f"{label}: {description}", mode)
             for key, label, mode, description in rules_mod.describe_naming_rules(result.naming_rules)
+        ] + [
+            (f"content: {name}", description, value)
+            for name, value, description in rules_mod.describe_ignore_rules(result.ignore)
         ],
     )
     finish_sheet(rules_sheet)

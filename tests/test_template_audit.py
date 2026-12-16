@@ -72,11 +72,11 @@ def standard(template_world, baseline_release="3.1.6", other_release="3.1.6", **
     """A baseline with three templates and a controller that differs in every way."""
     base = template_world("ABCD", baseline_release)
     base.add("Access-Base")
-    base.add("Core", body("ABCD", "ntp server 192.0.2.1\r\n"))
+    base.add("Core", body("ABCD", "ntp server time-a.example.test\r\n"))
     base.add("Edge-Policy")
     peer = template_world("EFGH", other_release, **other)
     peer.add("EFGH-Access-Base")
-    peer.add("Core", body("EFGH", "ntp server 192.0.2.99\r\n"))
+    peer.add("Core", body("EFGH", "ntp server time-b.example.test\r\n"))
     peer.add("Extra-One")
     return base, peer
 
@@ -120,7 +120,7 @@ def test_every_release_pair(template_world, baseline_release, other_release):
     assert cell(result, "extra-one", "EFGH").status == EXTRA
     assert cell(result, "core", "ABCD").status == PRESENT
     (diff,) = [d for d in result.diffs if d.difference.aspect == "body"]
-    assert "+ntp server 192.0.2.99" in diff.difference.diff
+    assert "+ntp server time-b.example.test" in diff.difference.diff
     assert result.exit_status == 2
 
 
@@ -522,7 +522,7 @@ def test_report_sheets(template_world, tmp_path):
     assert diffs[0][0] == "Match key" and "Unified diff" in diffs[0][-1]
     (row,) = [r for r in diffs[1:] if r[4] == "body"]
     assert row[0] == "Core" and row[1] == "EFGH" and row[5] == "FAIL"
-    assert "+ntp server 192.0.2.99" in row[-1]
+    assert "+ntp server time-b.example.test" in row[-1]
     assert len(row[9]) == 16 and len(row[10]) == 16 and row[9] != row[10]
 
     failures = sheet_rows(workbook, "Failures")

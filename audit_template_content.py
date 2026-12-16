@@ -19,6 +19,11 @@ Releases may differ. When an aspect's field is missing from the reply of one
 side and the two controllers run different releases, that aspect is not compared
 (N/A) instead of reported: the field may simply not exist on that release.
 
+Addresses. Both bodies, and the parameter defaults, also have IP addresses
+replaced by a placeholder (and any extra patterns of the config's
+"template_ignore" object), so only the rest of the text is compared. See
+audit_template_rules.IgnoreRules.
+
 Secrets: template bodies can contain credentials. Diff lines have the value
 after password, secret, community and similar words replaced with <redacted>,
 and the defaults of variables whose names look secret are never shown. The
@@ -61,11 +66,14 @@ def replace_site_code(text, code):
     return re.sub(re.escape(code), PLACEHOLDER, text, flags=re.IGNORECASE)
 
 
-def normalize_body(text, code=""):
-    """Comparable CLI text: unified line endings, no trailing white space, site code masked."""
+def normalize_body(text, code="", ignore=audit_template_rules.DEFAULT_IGNORE):
+    """
+    Comparable CLI text: unified line endings, no trailing white space, site code
+    and addresses (per `ignore`) masked.
+    """
     lines = str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
     body = "\n".join(line.rstrip() for line in lines).strip("\n")
-    return replace_site_code(body, code)
+    return ignore.apply(replace_site_code(body, code))
 
 
 def content_hash(text):
@@ -129,12 +137,12 @@ def _device_types(value):
     return tuple(sorted(r for r in rows if r))
 
 
-def _default(value, code):
+def _default(value, code, ignore):
     text = "" if value is None else str(value)
-    return replace_site_code(text.strip(), code)
+    return ignore.apply(replace_site_code(text.strip(), code))
 
 
-def parse_details(detail, code=""):
+def parse_details(detail, code="", ignore=audit_template_rules.DEFAULT_IGNORE):
     """TemplateContent from a template details reply (a dict)."""
     detail = detail if isinstance(detail, dict) else {}
     parameters = {}
@@ -144,7 +152,7 @@ def parse_details(detail, code=""):
         if not isinstance(item, dict) or not item.get("parameterName"):
             continue
         name = replace_site_code(str(item["parameterName"]), code)
-        parameters[name] = _default(item.get("defaultValue"), code)
+        parameters[name] = _default(item.get("defaultValue"), code, ignore)
         if catalyst_shapes.is_secret_name(name):
             secret.add(name)
     containing = []
@@ -152,7 +160,7 @@ def parse_details(detail, code=""):
     for item in raw_containing if isinstance(raw_containing, list) else []:
         if isinstance(item, dict) and item.get("name"):
             containing.append(audit_template_rules.match_key(item["name"], code))
-    body = normalize_body(detail.get("templateContent"), code)
+    body = normalize_body(detail.get("templateContent"), code, ignore)
     return TemplateContent(
         present=frozenset(detail),
         attributes={key: str(detail.get(key) or "").strip() for key, _label in ATTRIBUTES},

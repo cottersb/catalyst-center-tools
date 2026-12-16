@@ -20,8 +20,21 @@ A rule can be switched with the "template_naming" object of the --config file:
 To add a standard later, add a NamingRule to DEFAULT_NAMING_RULES and a check
 function to CHECKS (a function of name and site code that returns None or a
 Violation). Only "site_code_in_name" exists today.
+
+Content normalization. Template bodies and parameter defaults are compared after
+the site code and, by default, every IP address are replaced by a placeholder,
+because addresses always differ between deployments. The "template_ignore"
+object of the --config file changes that:
+
+  {"template_ignore": {"ip_addresses": false, "patterns": ["vlan \\d+"]}}
+
+ip_addresses (default true) masks IPv4 addresses (with an optional /prefix;
+subnet and wildcard masks and the address part of host:port count too) and IPv6
+addresses as <IP>. patterns are extra regular expressions (matched per line);
+what they match is replaced by <IGNORED>.
 """
 
+import ipaddress
 import re
 from dataclasses import dataclass, replace
 
@@ -79,6 +92,112 @@ def match_key(name, code):
 def display_name(name, code):
     """The name shown as the match key in the report: the stripped name."""
     return strip_site_code(name, code) or str(name or "")
+
+
+# --- content normalization ----------------------------------------------------
+
+IP_PLACEHOLDER = "<IP>"
+IGNORED_PLACEHOLDER = "<IGNORED>"
+
+# Four dotted numbers that are not part of a longer dotted number or a word:
+# 10.1.1.1, a mask such as 255.255.255.0 or a wildcard mask such as 0.0.0.255.
+# Three-part versions (17.9.4), OIDs (1.3.6.1.4.1) and numbers inside words or
+# versions written "v2.3.7.9" never match.
+_IPV4 = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?:/\d{1,2})?(?!\w)(?!\.\d)")
+_IPV6 = re.compile(r"(?<![\w:.])([0-9A-Fa-f:]{2,})(?:/\d{1,3})?(?![\w:])")
+_RELEASE_WORD = re.compile(r"(?i)\b(?:version|release|ver)\W{0,3}$")
+
+
+def _ipv4(match):
+    octets = match.group(1).split(".")
+    if any(int(octet) > 255 for octet in octets):
+        return match.group(0)
+    if _RELEASE_WORD.search(match.string[max(0, match.start() - 12):match.start()]):
+        return match.group(0)
+    return IP_PLACEHOLDER
+
+
+def _ipv6(match):
+    text = match.group(1)
+    if text.count(":") < 2 or not re.search(r"[0-9A-Fa-f]", text):
+        return match.group(0)
+    try:
+        ipaddress.IPv6Address(text)
+    except ValueError:
+        return match.group(0)
+    return IP_PLACEHOLDER
+
+
+def mask_ip_addresses(text):
+    """Text with IPv4 and IPv6 addresses replaced by <IP> (a trailing /prefix goes with it)."""
+    return _IPV4.sub(_ipv4, _IPV6.sub(_ipv6, str(text or "")))
+
+
+@dataclass(frozen=True)
+class IgnoreRules:
+    """What is masked in template bodies and parameter defaults before comparing."""
+
+    ip_addresses: bool = True
+    patterns: tuple = ()
+
+    def apply(self, text):
+        if self.ip_addresses:
+            text = mask_ip_addresses(text)
+        for pattern in self.patterns:
+            text = re.sub(pattern, IGNORED_PLACEHOLDER, text, flags=re.MULTILINE)
+        return text
+
+    def describe(self):
+        parts = ["site code", "IP addresses" if self.ip_addresses else "IP addresses (off)"]
+        if self.patterns:
+            parts.append(f"{len(self.patterns)} extra pattern(s)")
+        return ", ".join(parts)
+
+
+DEFAULT_IGNORE = IgnoreRules()
+
+
+def apply_ignore_overrides(value):
+    """IgnoreRules from the config "template_ignore" object (None = the defaults)."""
+    if value is None:
+        return DEFAULT_IGNORE
+    if not isinstance(value, dict):
+        raise audit_rules.RulesError(
+            '"template_ignore" must be an object with "ip_addresses" and "patterns"'
+        )
+    unknown = sorted(set(value) - {"ip_addresses", "patterns"})
+    if unknown:
+        raise audit_rules.RulesError(
+            f"unknown template_ignore key(s): {', '.join(unknown)}. Known: ip_addresses, patterns"
+        )
+    ip_addresses = value.get("ip_addresses", True)
+    if not isinstance(ip_addresses, bool):
+        raise audit_rules.RulesError('"template_ignore.ip_addresses" must be true or false')
+    patterns = value.get("patterns", [])
+    if isinstance(patterns, str):
+        patterns = [patterns]
+    if not isinstance(patterns, list) or not all(isinstance(p, str) and p for p in patterns):
+        raise audit_rules.RulesError('"template_ignore.patterns" must be a list of regular expressions')
+    for pattern in patterns:
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            raise audit_rules.RulesError(f"template_ignore pattern {pattern!r} is not valid: {exc}")
+    return IgnoreRules(ip_addresses=ip_addresses, patterns=tuple(patterns))
+
+
+def describe_ignore_rules(ignore):
+    """Rows of (setting, value, description) for display."""
+    rows = [(
+        "ip_addresses", "on" if ignore.ip_addresses else "off",
+        "IPv4 (with /prefix, masks, host:port) and IPv6 addresses are replaced by "
+        f"{IP_PLACEHOLDER} in template bodies and parameter defaults before comparing.",
+    )]
+    for pattern in ignore.patterns:
+        rows.append((
+            "pattern", pattern, f"Text matching this regular expression is replaced by {IGNORED_PLACEHOLDER}.",
+        ))
+    return rows
 
 
 # --- naming standards ---------------------------------------------------------

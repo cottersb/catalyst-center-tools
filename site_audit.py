@@ -151,6 +151,7 @@ def print_summary(result, report_path, limit=25):
         say(line)
     if report_path:
         say(f"Report: {report_path}")
+    say(audit_console.exit_line(result.exit_status))
 
 
 def _run_one(args, controller, multiple):
