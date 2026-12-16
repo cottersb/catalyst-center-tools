@@ -382,3 +382,109 @@ def test_a_401_refreshes_the_shared_token_for_both_parts(fleet, monkeypatch):
     assert sorted(issued) == ["ABCD", "ABCD", "EFGH", "EFGH"]
     assert seen.count("stale-ABCD") == 1 and seen.count("stale-EFGH") == 1
     assert all(t.startswith("fresh-") for t in seen if not t.startswith("stale-"))
+
+
+# --- the console says when a session is reused ----------------------------------------------
+
+
+def lines_about(out, controller):
+    return [line.strip() for line in out.splitlines() if line.startswith(f"  {controller}: ")]
+
+
+def test_a_login_is_announced_once_per_controller_and_the_templates_reuse_it(fleet, monkeypatch, capsys):
+    two_matching(fleet)
+    counting_login(fleet, monkeypatch)
+    assert combined(fleet) == 0
+    out = capsys.readouterr().out
+    for code in ("ABCD", "EFGH"):
+        about = lines_about(out, code)
+        assert [l for l in about if "logging in" in l] == [f"{code}: logging in"]
+        assert [l for l in about if "existing session" in l] == [
+            f"{code}: using the existing session to read templates"
+        ]
+        assert next(i for i, l in enumerate(about) if "logging in" in l) < next(
+            i for i, l in enumerate(about) if "existing session" in l
+        )
+    assert TOKEN not in out
+
+
+def test_a_templates_only_run_announces_its_own_login(fleet, monkeypatch, capsys):
+    two_matching(fleet)
+    counting_login(fleet, monkeypatch)
+    run_templates_only = ["--templates-only", "--baseline-controller", "ABCD", "--all", "-o", fleet.out()]
+    assert settings_audit.main(run_templates_only) == 0
+    out = capsys.readouterr().out
+    assert out.count("logging in") == 2 and "existing session" not in out
+
+
+def test_a_failed_login_is_reported_once_and_the_second_phase_says_it_was_not_retried(
+    fleet, monkeypatch, capsys
+):
+    two_matching(fleet)
+    fleet.add("IJKL").add("Access")
+    counting_login(fleet, monkeypatch, fail=("IJKL",))
+    assert combined(fleet) == 0
+    about = lines_about(capsys.readouterr().out, "IJKL")
+    assert [l for l in about if "logging in" in l] == ["IJKL: logging in"]
+    assert [l for l in about if l.startswith("IJKL: login failed:")] == [
+        "IJKL: login failed: Failed to obtain token: refused"
+    ]
+    assert ["IJKL: login failed earlier in this run; not retried"] == [
+        l for l in about if "earlier in this run" in l
+    ]
+
+
+# --- the real login function, counted at the HTTP layer ----------------------------------------
+
+
+@pytest.fixture
+def auth_requests(fleet, monkeypatch):
+    """The real auth.get_token with its POST counted; returns the list of controller hosts."""
+    import requests
+    from urllib.parse import urlparse
+
+    import auth
+
+    posts = []
+
+    class TokenReply:
+        text = '{"Token": "' + TOKEN + '"}'
+
+        def raise_for_status(self):
+            return None
+
+    def request(method, url, **kwargs):
+        posts.append((method, urlparse(url).hostname.split(".")[0].upper()))
+        return TokenReply()
+
+    monkeypatch.setattr(requests, "request", request)
+    monkeypatch.setattr(settings_audit, "get_token", auth.get_token)
+    return posts
+
+
+def test_one_authentication_request_per_controller_for_settings_and_templates(fleet, auth_requests, capsys):
+    two_matching(fleet)
+    assert combined(fleet) == 0
+    assert sorted(auth_requests) == [("POST", "ABCD"), ("POST", "EFGH")]
+    assert any("/template-programmer/" in path for path in
+               (p for server in fleet.servers.values() for p, _ in server.calls))
+    assert TOKEN not in capsys.readouterr().out
+
+
+def test_the_menu_runs_one_audit_with_one_authentication_per_controller(fleet, auth_requests, monkeypatch, capsys):
+    import menu
+
+    two_matching(fleet)
+    monkeypatch.chdir(fleet.tmp_path)
+    calls = []
+
+    def runner(module, argv):
+        calls.append((module, list(argv)))
+        return menu.default_runner(module, argv)
+
+    feed = iter(["7", "1", "1", "y", "", "", "", str(len(menu.TOOLS) + 1)])
+    output = []
+    code = menu.run_menu(input_fn=lambda prompt="": next(feed), output_fn=output.append, runner=runner)
+    assert code == 0
+    assert calls == [("settings_audit", ["--baseline-controller", "ABCD", "--all", "--templates"])]
+    assert sorted(auth_requests) == [("POST", "ABCD"), ("POST", "EFGH")]

@@ -146,6 +146,12 @@ class Sessions:
                 raise
         return self._tokens[name]
 
+    def state(self, controller):
+        """"open" after a successful login, "failed" after a failed one, else None."""
+        if controller.name in self._errors:
+            return "failed"
+        return "open" if controller.name in self._tokens else None
+
     def refresh(self, controller):
         token = self._login(controller)
         self._tokens[controller.name] = token
@@ -153,22 +159,33 @@ class Sessions:
         return token
 
 
-def open_client(controller, entry, *, login, delay, retries, timeout, log):
+def open_client(controller, entry, *, login, delay, retries, timeout, log, purpose=""):
     """
     Log in to a controller and build its paced audit client.
 
     `login` is a plain login function or a Sessions; with Sessions the token is
     shared with every other client of the run, and a 401 refreshes it for all.
 
+    `purpose` ("global settings", "templates") says what the client is for in the
+    log line printed when a session already exists. A login is announced once
+    per controller and run; later phases say they reuse the session.
+
     Returns (client, ApiVersion). A failed login is recorded on entry.note and
     returns (None, None). Sets entry.release.
     """
-    log(f"  {controller.name}: logging in")
+    state = login.state(controller) if hasattr(login, "state") else None
+    if state == "open":
+        log(f"  {controller.name}: using the existing session" + (f" to read {purpose}" if purpose else ""))
+    elif state != "failed":
+        log(f"  {controller.name}: logging in")
     try:
         token = login(controller)
     except Exception as exc:
         entry.note = f"login failed: {str(exc)[:160]}"
-        log(f"  {controller.name}: {entry.note}")
+        if state == "failed":
+            log(f"  {controller.name}: login failed earlier in this run; not retried")
+        else:
+            log(f"  {controller.name}: {entry.note}")
         return None, None
     relogin = getattr(login, "refresh", login)
     version = controller.version

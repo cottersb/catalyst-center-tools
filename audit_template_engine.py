@@ -292,6 +292,7 @@ def collect(controller, names, *, login, delay, retries, timeout, entry, log,
     code = controller.name
     source.client, source.version = audit_engine.open_client(
         controller, entry, login=login, delay=delay, retries=retries, timeout=timeout, log=log,
+        purpose="templates",
     )
     if source.client is None:
         return source
