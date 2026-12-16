@@ -82,6 +82,26 @@ def test_controllers_file_builds_two_locations():
     assert "also-ignored" not in found[1].auth_header
 
 
+def test_template_project_is_read_per_controller_and_defaults_to_empty():
+    text = (
+        "NAME=ABCD\nCATALYST_IP=10.0.0.1\nCATALYST_USERNAME=u\nCATALYST_PASSWORD=p\n"
+        "TEMPLATE_PROJECT=  Example Project  \n\n"
+        "NAME=EFGH\nCATALYST_IP=10.0.0.2\nCATALYST_USERNAME=u\nCATALYST_PASSWORD=p\n"
+    )
+    first, second = controllers_from_text(text)
+    assert first.template_project == "Example Project"
+    assert second.template_project == ""
+    assert first.name == "ABCD"
+
+
+def test_template_project_from_the_environment(monkeypatch):
+    monkeypatch.setenv("CATALYST_IP", "10.0.0.9")
+    monkeypatch.setenv("CATALYST_USERNAME", "u")
+    monkeypatch.setenv("CATALYST_PASSWORD", "p")
+    monkeypatch.setenv("TEMPLATE_PROJECT", "Example Project")
+    assert controller_from_environ().template_project == "Example Project"
+
+
 def test_missing_credential_names_the_field_only():
     text = "\n".join([
         "NAME=site_a",

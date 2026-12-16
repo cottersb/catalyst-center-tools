@@ -1,0 +1,278 @@
+"""Excel report for the CLI template audit: Summary, Templates, Content diffs, Failures, Rules."""
+
+from datetime import datetime
+from pathlib import Path
+
+import audit_report
+import audit_rules
+import audit_template_content as content
+import audit_template_rules as rules_mod
+from audit_report import HAS_OPENPYXL, _finish, _put
+from audit_template_engine import (
+    DIFFERS, ERROR, EXTRA, KINDS, LOW, MISSING, NA, PRESENT, SAME, FAIL,
+)
+
+if HAS_OPENPYXL:
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+_COLORS = {
+    PRESENT: "C6EFCE", SAME: "C6EFCE",
+    MISSING: "FFC7CE", EXTRA: "FFEB9C", DIFFERS: "FFC7CE", FAIL: "FFC7CE",
+    ERROR: "FFEB9C", LOW: "DDEBF7", NA: "D9D9D9",
+}
+_FILLS = {}
+
+VERSION_NOTE = (
+    "Template content is read for the latest committed version of each template "
+    "(latestVersion=true). A template with no committed version is compared as saved."
+)
+KEY_NOTE = (
+    "Match key: the template name without the controller's own site code (its NAME), "
+    "compared ignoring case and the separators - _ . and space."
+)
+LEGEND = (
+    (PRESENT, "the template exists in the project (and, on the baseline, is the reference)."),
+    (MISSING, "on the baseline but not on this controller."),
+    (EXTRA, "on this controller but not on the baseline."),
+    (DIFFERS, "content differs from the baseline (see the Content diffs sheet)."),
+    (LOW, "only default values differ. Reported; does not change the exit status."),
+    (ERROR, "could not be read or is ambiguous; see the Failures sheet."),
+    (NA, "not compared because the release does not serve the field or endpoint."),
+)
+KIND_LABELS = {
+    "naming": "Naming standard",
+    "missing": "Missing",
+    "extra": "Extra",
+    "content": "Content differs",
+    "error": "Could not read",
+}
+
+
+def _fill(status):
+    if status not in _FILLS and status in _COLORS:
+        _FILLS[status] = PatternFill("solid", start_color=_COLORS[status], end_color=_COLORS[status])
+    return _FILLS.get(status)
+
+
+def _paint(sheet, row, column, value):
+    cell = _put(sheet, row, column, value)
+    fill = _fill(str(value))
+    if fill is not None:
+        cell.fill = fill
+    return cell
+
+
+def _heads(result):
+    return [f"{name} (baseline)" if name == result.baseline else name for name in result.controllers]
+
+
+def failure_rows(result):
+    """One row per FAIL or ERROR finding, grouped by kind and controller."""
+    order = {kind: index for index, kind in enumerate(KINDS)}
+    controllers = {name: index for index, name in enumerate(result.controllers)}
+    rows = []
+    for f in sorted(result.problems(), key=lambda f: (order[f.kind], controllers[f.controller], f.key.casefold())):
+        rows.append([
+            f.controller, KIND_LABELS[f.kind], f.severity, f.key, f.template, f.release,
+            f.detail, f.suggestion,
+        ])
+    return rows
+
+
+def diff_rows(result):
+    """Rows of the Content diffs sheet: differences, then notes about aspects not compared."""
+    display = dict(result.keys)
+    rows = []
+    for d in result.diffs:
+        diff = d.difference
+        rows.append([
+            display.get(d.key, d.key), d.controller, d.release, d.template, diff.aspect,
+            diff.severity, diff.detail, diff.baseline_value, diff.value,
+            d.baseline_hash if diff.aspect == "body" else "", d.hash if diff.aspect == "body" else "",
+            diff.diff,
+        ])
+    for (key, controller), cell in result.cells.items():
+        if cell.content_note and controller != result.baseline:
+            rows.append([
+                display.get(key, key), controller, "", cell.name, "note", NA,
+                cell.content_note, "", "", "", "", "",
+            ])
+    return rows
+
+
+def _summary_rows(result, standalone):
+    counts = result.counts()
+    rows = []
+    if standalone:
+        rows += [
+            ("Mode", "CLI template audit (Template Programmer), controller comparison"),
+            ("Baseline controller", result.baseline),
+            ("Controllers", len(result.controllers)),
+        ]
+    rows += [
+        ("Match keys", len(result.keys)),
+        ("Matched templates compared", counts["matched"]),
+    ]
+    if standalone:
+        rows.append(("Generated", datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+    rows += [
+        ("Naming-standard findings", counts["naming"]),
+        ("Missing on a controller", counts["missing"]),
+        ("Extra on a controller", counts["extra"]),
+        ("Content differences", counts["content"]),
+        ("Default-value differences (low)", counts["low"]),
+        ("Errors", counts["error"]),
+        ("Template requests", result.requests_made),
+        ("Template retries", result.retried),
+        ("Template version compared", VERSION_NOTE),
+        ("Matching", KEY_NOTE),
+    ]
+    return rows
+
+
+def fill_summary(summary, result, start, standalone):
+    """Write the template part of the Summary sheet from row `start`. Returns the next free row."""
+    row = start
+    for label, value in _summary_rows(result, standalone):
+        _put(summary, row, 1, label).font = Font(bold=True)
+        _put(summary, row, 2, value)
+        row += 1
+    row += 1
+    for column, header in enumerate(("Controller", "Role", "Release", "Project", "Templates", "Note"), start=1):
+        _put(summary, row, column, header).font = Font(bold=True)
+    for entry in result.entries:
+        row += 1
+        values = (entry.name, entry.role, entry.release or "unknown", entry.project,
+                  entry.templates, entry.note)
+        for column, value in enumerate(values, start=1):
+            _put(summary, row, column, value)
+    row += 2
+    for status, text in LEGEND:
+        _paint(summary, row, 1, status)
+        _put(summary, row, 2, text)
+        row += 1
+    return row
+
+
+def write_template_workbook(result, path):
+    """Write the template-only workbook. Returns False when openpyxl is missing."""
+    if not HAS_OPENPYXL:
+        return False
+    workbook = Workbook()
+    summary = workbook.active
+    summary.title = "Summary"
+    fill_summary(summary, result, 1, standalone=True)
+    for letter, width in zip("ABCDEF", (30, 60, 26, 30, 12, 60)):
+        summary.column_dimensions[letter].width = width
+    add_template_sheets(workbook, result, failures_title="Failures", rules_title="Rules")
+    workbook.save(Path(path))
+    return True
+
+
+def write_combined_workbook(settings_result, result, path):
+    """
+    The controller settings workbook with the template audit added: the template
+    figures go below the settings figures on Summary, and the template sheets are
+    Templates, Content diffs, Template failures and Template rules.
+    """
+    if not HAS_OPENPYXL:
+        return False
+    workbook = audit_report.build_compare_workbook(settings_result)
+    summary = workbook["Summary"]
+    row = summary.max_row + 2
+    _put(summary, row, 1, "CLI templates").font = Font(bold=True, size=12)
+    fill_summary(summary, result, row + 1, standalone=False)
+    add_template_sheets(workbook, result, failures_title="Template failures", rules_title="Template rules")
+    workbook.save(Path(path))
+    return True
+
+
+def add_template_sheets(workbook, result, *, failures_title, rules_title):
+    controllers = result.controllers
+    heads = _heads(result)
+    matrix = workbook.create_sheet("Templates")
+    column = 1
+    _put(matrix, 1, column, "Match key")
+    for head in heads:
+        column += 1
+        _put(matrix, 1, column, head)
+    for name in controllers:
+        column += 1
+        _put(matrix, 1, column, f"{name} template name")
+    compared = [n for n in controllers if n != result.baseline]
+    for name in compared:
+        column += 1
+        _put(matrix, 1, column, f"{name} content")
+    column += 1
+    _put(matrix, 1, column, "Naming findings")
+    naming = {}
+    for f in result.problems():
+        if f.kind == "naming":
+            naming.setdefault((f.match_key, f.controller), []).append(f"{f.template} -> {f.suggestion}")
+    for row, (key, display) in enumerate(result.keys, start=2):
+        _put(matrix, row, 1, display)
+        column = 1
+        for name in controllers:
+            column += 1
+            cell = result.cells.get((key, name))
+            if cell is not None:
+                _paint(matrix, row, column, cell.status)
+        for name in controllers:
+            column += 1
+            cell = result.cells.get((key, name))
+            if cell is not None:
+                _put(matrix, row, column, cell.name or cell.note)
+        for name in compared:
+            column += 1
+            cell = result.cells.get((key, name))
+            if cell is not None and cell.content:
+                _paint(matrix, row, column, cell.content)
+        notes = []
+        for name in controllers:
+            for text in naming.get((key, name), []):
+                notes.append(f"{name}: {text}")
+        _put(matrix, row, column + 1, "\n".join(notes))
+    _finish(matrix)
+
+    diffs = workbook.create_sheet("Content diffs")
+    headers = ["Match key", "Controller", "Release", "Template", "Aspect", "Severity", "Detail",
+               "Baseline value", "Value", f"Baseline hash (sha256, first {content.HASH_LENGTH})",
+               f"Hash (sha256, first {content.HASH_LENGTH})", f"Unified diff (up to {result.max_diff_lines} lines)"]
+    for column, header in enumerate(headers, start=1):
+        _put(diffs, 1, column, header)
+    for row, values in enumerate(diff_rows(result), start=2):
+        for column, value in enumerate(values, start=1):
+            if column == 6:
+                _paint(diffs, row, column, value)
+            else:
+                _put(diffs, row, column, value)
+    _finish(diffs)
+
+    failures = workbook.create_sheet(failures_title)
+    headers = ["Controller", "Finding", "Severity", "Match key", "Template", "Release", "Detail",
+               "Suggested name"]
+    for column, header in enumerate(headers, start=1):
+        _put(failures, 1, column, header)
+    for row, values in enumerate(failure_rows(result), start=2):
+        for column, value in enumerate(values, start=1):
+            if column == 3:
+                _paint(failures, row, column, value)
+            else:
+                _put(failures, row, column, value)
+    _finish(failures)
+
+    rules_sheet = workbook.create_sheet(rules_title)
+    for column, header in enumerate(("Naming rule", "Description", "Mode"), start=1):
+        _put(rules_sheet, 1, column, header)
+    for row, (key, label, mode, description) in enumerate(
+        rules_mod.describe_naming_rules(result.naming_rules), start=2
+    ):
+        _put(rules_sheet, row, 1, key)
+        _put(rules_sheet, row, 2, f"{label}: {description}")
+        _put(rules_sheet, row, 3, mode)
+    _finish(rules_sheet)
+
+
+if __name__ == "__main__":
+    raise SystemExit(audit_rules.library_notice("audit_template_report.py"))

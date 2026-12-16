@@ -460,7 +460,11 @@ def audit_baseline_controller(ui, controllers):
 def run_compare_controllers(ui):
     controllers = require_controllers(ui)
     baseline = audit_baseline_controller(ui, controllers)
-    return ["--baseline-controller", baseline, "--all"]
+    args = ["--baseline-controller", baseline, "--all"]
+    if ui.confirm("Also audit the CLI templates (Template Programmer)?"):
+        args.append("--templates")
+        args.extend(template_project_args(ui, controllers, optional=False))
+    return args
 
 
 def form_compare_controllers(ui):
@@ -486,9 +490,44 @@ def form_compare_controllers(ui):
     config_file = ui.existing_file("Config file (JSON)", required=False)
     if config_file:
         args.extend(["--config", config_file])
+
+    if ui.confirm("Also audit the CLI templates (Template Programmer)?"):
+        if ui.confirm("Skip the settings checks and audit only the templates?"):
+            args.append("--templates-only")
+        else:
+            args.append("--templates")
+        args.extend(template_project_args(ui, controllers, optional=bool(config_file)))
+        lines = ui.number("Longest diff kept per template (lines)", 40, kind=int, low=1)
+        if lines != 40:
+            args.extend(["--max-diff-lines", str(lines)])
+
     output = ui.optional("Output base name", "controller_audit_TIMESTAMP")
     if output:
         args.extend(["-o", output])
+    return args
+
+
+def template_project_args(ui, controllers, *, optional):
+    """
+    --project flags. A project is required unless every controller sets
+    TEMPLATE_PROJECT in controllers.env (or the config file names the projects),
+    in which case a blank answer keeps those.
+    """
+    lacking = [c.name for c in controllers if not c.template_project]
+    if lacking and not optional:
+        ui.say(f"No TEMPLATE_PROJECT in controllers.env for: {', '.join(lacking)}.")
+    if optional:
+        default = "from the config file or TEMPLATE_PROJECT"
+    else:
+        default = "TEMPLATE_PROJECT of each controller" if not lacking else "required"
+    while True:
+        names = ui.lines("Template project name(s) (valid names, one per line)", default)
+        if names or optional or not lacking:
+            break
+        ui.say("A project name is required.")
+    args = []
+    for name in names:
+        args.extend(["--project", name])
     return args
 
 
@@ -647,11 +686,12 @@ TOOLS = (
         "script": "settings_audit.py",
         "summary": "Compare Global-level settings of separate controllers with a baseline controller.",
         "view": (
-            "Compare Global-level settings of separate controllers with a baseline controller. Read-only; writes Excel. Same as cct-settings-audit.",
+            "Compare Global-level settings of separate controllers with a baseline controller. Read-only; writes Excel. Same as cct-settings-audit. Optionally also audits CLI templates.",
             "baseline controller — the reference, a NAME from controllers.env (required). Needs two or more controllers.",
             "controllers — All other controllers, or a checklist (Advanced). Run compares with all of them.",
             "Deployment specific settings (NTP, AAA, DNS, DHCP, banner, ...) only need to be set; on/off and fixed settings must match the baseline.",
-            "config file — optional JSON with rule overrides (Advanced). See audit.example.json.",
+            "config file — optional JSON with rule overrides, template_projects and template_naming (Advanced). See audit.example.json.",
+            "CLI templates (optional) — also compares the templates of one Template Programmer project with the baseline controller: names containing the site code (the controller's 4-letter NAME), templates missing or extra, and content differences (latest committed version, site code ignored). Asks for the project name(s); a blank answer uses TEMPLATE_PROJECT from controllers.env. Advanced can skip the settings checks and set the diff length.",
             "output — base file name (default: controller_audit_TIMESTAMP).",
         ),
         "run": run_compare_controllers,

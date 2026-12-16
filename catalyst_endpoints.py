@@ -55,6 +55,7 @@ def _single(path):
 
 
 _INTENT = "/dna/intent/api/v1"
+_INTENT_V2 = "/dna/intent/api/v2"
 
 OPERATIONS = {
     # Authentication. Release lookup paths live in catalyst_versions because
@@ -132,6 +133,23 @@ OPERATIONS = {
     "network_settings_legacy": (
         Variant(f"{_INTENT}/network", until=(3, 2, 3)),
     ),
+
+    # Template Programmer (CLI templates), for the template audit. Every path
+    # below is in the published API description of all four tested releases.
+    # The v2 reads are listed first: they page (offset/limit, max 500) and the
+    # v2 template list can carry version details. The v1 reads are the
+    # fallback; they return the whole list in one reply.
+    "template_projects": (
+        Variant(f"{_INTENT_V2}/template-programmer/project", shape="template_v2"),
+        Variant(f"{_INTENT}/template-programmer/project", shape="template_v1"),
+    ),
+    "template_list": (
+        Variant(f"{_INTENT_V2}/template-programmer/template", shape="template_v2"),
+        Variant(f"{_INTENT}/template-programmer/template", shape="template_v1"),
+    ),
+    # Full template (body, parameters, device types). latestVersion=true reads
+    # the latest committed version.
+    "template_details": _single(f"{_INTENT}/template-programmer/template/{{template_id}}"),
 }
 
 # Preferred variant per host and operation, set by the first path that answers.

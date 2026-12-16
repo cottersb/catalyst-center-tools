@@ -26,9 +26,18 @@ Examples:
   python settings_audit.py --baseline-controller controller_a --all
   python settings_audit.py --baseline-controller controller_a --controller controller_b -o controller_audit
   python settings_audit.py --list-settings
+
+With --templates the run also audits the CLI templates (Template Programmer) of a
+project on each controller against the baseline controller: naming standard,
+missing and extra templates, and content differences. The controller's NAME= is
+its 4-letter site code. It is off by default; --templates-only skips the settings.
+The project comes from TEMPLATE_PROJECT in controllers.env or --project.
+
+  python settings_audit.py --templates --baseline-controller ABCD --all --project "Example Project"
 """
 
 import argparse
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -42,6 +51,10 @@ try:
     import audit_compare
     import audit_engine
     import audit_report
+    import audit_template_content
+    import audit_template_engine
+    import audit_template_report
+    import audit_template_rules
     import config
     from auth import get_token
 except Exception as _exc:  # config.py reads controllers.env while importing
@@ -64,6 +77,7 @@ def build_parser(prog=None):
             "examples:\n"
             "  %(prog)s --baseline-controller controller_a --all\n"
             "  %(prog)s --baseline-controller controller_a --controller controller_b -o controller_audit\n"
+            "  %(prog)s --templates --baseline-controller ABCD --all --project \"Example Project\"\n"
             "  %(prog)s --list-settings\n"
             "\n"
             "Run this script (cct-settings-audit / settings_audit.py). The audit_*.py files\n"
@@ -82,6 +96,42 @@ def build_parser(prog=None):
         action="store_true",
         help="Accepted for compatibility; comparing controllers is all this command does.",
     )
+    templates = parser.add_argument_group("template audit (off unless --templates)")
+    templates.add_argument(
+        "--templates",
+        action="store_true",
+        help="Also audit the CLI templates (Template Programmer) of a project on each "
+        "controller against the baseline controller, in the same run and workbook.",
+    )
+    templates.add_argument(
+        "--templates-only",
+        action="store_true",
+        help="Audit only the CLI templates and skip the settings checks (implies --templates).",
+    )
+    templates.add_argument(
+        "--project",
+        action="append",
+        default=None,
+        metavar="NAME",
+        dest="projects",
+        help="Valid Template Programmer project name. Repeat for more than one; each "
+        "controller is audited in the one that exists on it. Overrides TEMPLATE_PROJECT in "
+        "controllers.env. Required unless every controller sets TEMPLATE_PROJECT or the config "
+        'file sets "template_projects".',
+    )
+    templates.add_argument(
+        "--max-diff-lines",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Longest unified diff kept per template in the report (default: "
+        f"{audit_template_content.DEFAULT_MAX_DIFF_LINES})",
+    )
+    templates.add_argument(
+        "--list-naming-rules",
+        action="store_true",
+        help="Print the template naming standards and their modes, then exit.",
+    )
     # Site-audit options, accepted only to point at cct-site-audit.
     parser.add_argument("--per-site", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--baseline", help=argparse.SUPPRESS)
@@ -95,7 +145,7 @@ def build_parser(prog=None):
     return parser
 
 
-def print_compare_summary(result, report_path, limit=25):
+def print_compare_summary(result, report_path=None, limit=25):
     say()
     say(f"Baseline controller {result.baseline['id']}; controllers compared: {len(result.sites)}")
     for entry in result.entries:
@@ -122,9 +172,71 @@ def _site_flags_used(args):
     return [flag for flag, value in flags if value]
 
 
+def _template_flags_used(args):
+    flags = (("--project", args.projects), ("--max-diff-lines", args.max_diff_lines))
+    return [flag for flag, value in flags if value]
+
+
+def print_naming_rules(rules):
+    say(f"{'Naming rule':<22} {'Mode':<8} Description")
+    for key, label, mode, description in audit_template_rules.describe_naming_rules(rules):
+        say(f"{key:<22} {mode:<8} {label}: {description}")
+
+
+def template_problem_lines(problems, limit=25):
+    """One line per finding. Errors with the same controller and reason are listed once with a count."""
+    lines = []
+    grouped = {}
+    for finding in problems:
+        if finding.kind == "error":
+            grouped.setdefault((finding.controller, finding.detail), []).append(finding)
+            continue
+        suggestion = f" -> {finding.suggestion}" if finding.suggestion else ""
+        label = finding.template or finding.key
+        lines.append(f"  {finding.kind.upper():<7} {finding.controller}: {label}: {finding.detail}{suggestion}")
+    for (controller, detail), found in grouped.items():
+        count = "" if len(found) == 1 else f" ({len(found)} templates)"
+        lines.append(f"  {'ERROR':<7} {controller}{count}: {detail[:200]}")
+    shown = lines[:limit]
+    if len(lines) > limit:
+        shown.append(f"  ... and {len(lines) - limit} more (see the template failures sheet)")
+    return shown
+
+
+def print_template_summary(result, limit=25):
+    counts = result.counts()
+    say()
+    say(f"CLI templates: baseline controller {result.baseline}; controllers compared: {len(result.entries)}")
+    for entry in result.entries:
+        project = f", project {entry.project}" if entry.project else ""
+        note = f" - {entry.note}" if entry.note else ""
+        say(
+            f"  {entry.name} ({entry.role}): release {entry.release or 'unknown'}"
+            f"{project}, {entry.templates} template(s){note}"
+        )
+    say(f"Match keys: {len(result.keys)}; matched templates compared: {counts['matched']}")
+    say(f"Template requests: {result.requests_made} ({result.retried} retried)")
+    say(
+        f"Naming {counts['naming']}  Missing {counts['missing']}  Extra {counts['extra']}  "
+        f"Content {counts['content']}  Errors {counts['error']}  "
+        f"(default-value differences, not counted: {counts['low']})"
+    )
+    for line in template_problem_lines(result.problems(), limit):
+        say(line)
+
+
+def _worst(*statuses):
+    """Exit statuses combine to the most serious: 1 (cannot run), then 2 (findings), then 0."""
+    present = [s for s in statuses if s is not None]
+    if 1 in present:
+        return 1
+    return 2 if 2 in present else 0
+
+
 def _compare_controllers(args):
     parser = args._parser
     cfg = args._config
+    templates = args.templates or args.templates_only
     name = args.baseline_controller or cfg.get("baseline_controller")
     if not name:
         return audit_console.fail(
@@ -134,9 +246,12 @@ def _compare_controllers(args):
             audit_cli.known_controllers(),
             "To audit the sites of one controller instead, run cct-site-audit.",
         )
+    if args.max_diff_lines is not None and args.max_diff_lines < 1:
+        return audit_console.fail(parser, "--max-diff-lines must be 1 or more.")
 
     delay = args.delay if args.delay is not None else cfg.get("delay", audit_engine.DEFAULT_DELAY)
     retries = args.retries if args.retries is not None else cfg.get("retries", audit_engine.DEFAULT_RETRIES)
+    settings_result = template_result = None
     try:
         configured = config.load_controllers()
         by_name = {c.name: c for c in configured}
@@ -154,27 +269,78 @@ def _compare_controllers(args):
             all_controllers=bool(args.all),
         )
         others = [c for c in selected if c.name != name]
-        say(f"Comparing {len(others)} controller(s) with baseline {name}")
-        result = audit_compare.run_compare(
-            by_name[name],
-            others,
-            args._rules,
-            login=get_token,
-            delay=delay,
-            retries=retries,
-            timeout=args.timeout,
-            log=say,
-        )
-    except (audit_engine.AuditError, config.ControllerConfigError, config.ControllerSelectionError) as exc:
+        if templates:
+            if not others:
+                return audit_console.fail(
+                    parser,
+                    "select at least one controller besides the baseline (--controller NAME or --all).",
+                )
+            ordered = [by_name[name]] + others
+            projects = audit_template_rules.resolve_projects(ordered, args.projects, cfg)
+            for controller in ordered:
+                if not re.fullmatch(r"[A-Za-z]{4}", controller.name):
+                    say(
+                        f"Note: controller NAME {controller.name!r} is not a 4-letter site code; "
+                        "it is used as-is as the site code."
+                    )
+        if not args.templates_only:
+            say(f"Comparing {len(others)} controller(s) with baseline {name}")
+            settings_result = audit_compare.run_compare(
+                by_name[name],
+                others,
+                args._rules,
+                login=get_token,
+                delay=delay,
+                retries=retries,
+                timeout=args.timeout,
+                log=say,
+            )
+        if templates:
+            say(f"Comparing templates of {len(others)} controller(s) with baseline {name}")
+            for controller in ordered:
+                say(f"  {controller.name}: project {' / '.join(projects[controller.name])}")
+            for rule in args._naming:
+                say(f"  naming rule {rule.key}: {rule.mode}")
+            template_result = audit_template_engine.run_template_audit(
+                by_name[name],
+                others,
+                projects,
+                args._naming,
+                login=get_token,
+                delay=delay,
+                retries=retries,
+                timeout=args.timeout,
+                max_diff_lines=args.max_diff_lines or audit_template_content.DEFAULT_MAX_DIFF_LINES,
+                log=say,
+            )
+    except (
+        audit_engine.AuditError,
+        audit_rules.RulesError,
+        config.ControllerConfigError,
+        config.ControllerSelectionError,
+    ) as exc:
         return audit_console.fail(parser, str(exc))
 
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     path = Path(f"{args.output or f'controller_audit_{ts}'}.xlsx")
-    if not audit_report.write_compare_workbook(result, path):
+    if template_result is None:
+        written = audit_report.write_compare_workbook(settings_result, path)
+    elif settings_result is None:
+        written = audit_template_report.write_template_workbook(template_result, path)
+    else:
+        written = audit_template_report.write_combined_workbook(settings_result, template_result, path)
+    if not written:
         print("Error: openpyxl is required to write the Excel report", file=sys.stderr)
         return 1
-    print_compare_summary(result, path)
-    return result.exit_status
+    if settings_result is not None:
+        print_compare_summary(settings_result, None)
+    if template_result is not None:
+        print_template_summary(template_result)
+    say(f"Report: {path}")
+    return _worst(
+        settings_result.exit_status if settings_result is not None else None,
+        template_result.exit_status if template_result is not None else None,
+    )
 
 
 def main(argv=None, *, prog=None):
@@ -195,11 +361,22 @@ def main(argv=None, *, prog=None):
         )
     try:
         audit_cli.load_rules(args)
+        args._naming = audit_template_rules.apply_naming_overrides(args._config.get("template_naming"))
     except audit_rules.RulesError as exc:
         return audit_console.fail(parser, str(exc))
     if args.list_settings:
         audit_cli.print_settings(args._rules)
         return 0
+    if args.list_naming_rules:
+        print_naming_rules(args._naming)
+        return 0
+    wrong = _template_flags_used(args)
+    if wrong and not (args.templates or args.templates_only):
+        return audit_console.fail(
+            parser,
+            f"{', '.join(wrong)} apply to the template audit. Add --templates "
+            "(or --templates-only) to run it.",
+        )
     if not audit_report.HAS_OPENPYXL:
         print("Error: openpyxl is required to write the Excel report", file=sys.stderr)
         return 1

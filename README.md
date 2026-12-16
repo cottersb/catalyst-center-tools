@@ -16,12 +16,12 @@ Runtime dependencies are `requests` and `openpyxl`, plus the standard library. U
 | `cct-check-redundancy` | `check_redundancy.py` | Role-aware uplink redundancy audit from CDP |
 | `cct-power-report` | `power_report.py` | PoE report with switch model and PSU columns, written to Excel |
 | `cct-update-buildings` | `update_buildings.py` | Export or mass-update building address / GPS from CSV (dry-run by default) |
-| `cct-settings-audit` | `settings_audit.py` | Compare the Global-level settings of separate controllers with a baseline controller (settings must be set, or match for fixed values); Excel report |
+| `cct-settings-audit` | `settings_audit.py` | Compare the Global-level settings of separate controllers with a baseline controller (settings must be set, or match for fixed values); optional `--templates` adds a CLI template audit; Excel report |
 | `cct-site-audit` | `site_audit.py` | The same checks across the sites of one controller against a baseline site; Excel report |
 | `cct-get-token` | `get_token.py` | Check that authentication works |
 | | `mock_test.py` | Local dry run of the command-runner pipeline with mocked HTTP |
 
-Supporting modules: `audit_rules.py`, `audit_engine.py`, `audit_compare.py`, `audit_report.py`, `audit_cli.py`, `audit_console.py` (libraries of the audits; run `cct-settings-audit` or `cct-site-audit`, not these files), `auth.py`, `config.py`, `devices.py`, `device_power.py`, `task_status.py`, `sites.py`, and the version layer `catalyst_versions.py`, `catalyst_endpoints.py`, `catalyst_shapes.py`.
+Supporting modules: `audit_rules.py`, `audit_engine.py`, `audit_compare.py`, `audit_report.py`, `audit_cli.py`, `audit_console.py`, `audit_template_rules.py`, `audit_template_content.py`, `audit_template_engine.py`, `audit_template_report.py` (libraries of the audits; run `cct-settings-audit` or `cct-site-audit`, not these files), `auth.py`, `config.py`, `devices.py`, `device_power.py`, `task_status.py`, `sites.py`, and the version layer `catalyst_versions.py`, `catalyst_endpoints.py`, `catalyst_shapes.py`.
 
 ## Install
 
@@ -81,7 +81,7 @@ Compatibility matrix, what was verified, and how to add a release or endpoint: [
 
 ### Several controllers
 
-Copy `controllers.env.example` to `controllers.env`. A blank line separates blocks. Each block has `NAME`, `CATALYST_IP`, and either `CATALYST_AUTH_HEADER` or `CATALYST_USERNAME` plus `CATALYST_PASSWORD`. When this file exists it is the full list; the host in `.env` is not also used.
+Copy `controllers.env.example` to `controllers.env`. A blank line separates blocks. Each block has `NAME`, `CATALYST_IP`, and either `CATALYST_AUTH_HEADER` or `CATALYST_USERNAME` plus `CATALYST_PASSWORD`. `NAME` is the label for `--controller`; for the CLI template audit it is also the controller's 4-letter site code (for example `ABCD`). The optional `TEMPLATE_PROJECT` names the Template Programmer project that audit reads. When this file exists it is the full list; the host in `.env` is not also used.
 
 With one block, commands run as usual. With more than one, pass `--controller NAME` (repeatable) or `--all`; otherwise the tool exits before login and lists the names. When more than one location runs, output files are prefixed with the block's `NAME`. Each block may set its own `CATALYST_API_VERSION`, so locations on different releases can run in one command. A failed login is reported for that location and the rest still run. `update_buildings.py` takes a single `--controller NAME` and has no `--all`.
 
@@ -146,6 +146,7 @@ The site options (`--per-site`, `--baseline`, `--site`, `--type`) no longer exis
 ```bash
 cct-settings-audit --baseline-controller controller_a --all
 cct-settings-audit --baseline-controller controller_a --controller controller_b -o controller_audit
+cct-settings-audit --baseline-controller ABCD --all --templates --project "Example Project"
 cct-site-audit --baseline "Global/site_a" --type building -o site_audit
 cct-settings-audit --list-settings        # the checks and how each is classified
 # from a checkout: python settings_audit.py --baseline-controller controller_a --all
@@ -178,7 +179,7 @@ Config files are JSON: `audit.example.json` for `cct-settings-audit` and `site_a
 }
 ```
 
-A rule is a mode string, or an object with `mode`, `expected` (match only; without it the baseline's value is the reference) and `paths` (dotted names inside the settings response, tried in order, for a release whose body differs). Command-line options override the file. `baseline_controller` is for `cct-settings-audit`; `baseline`, `sites`, `types` and `controllers.NAME` (a per-controller baseline) are for `cct-site-audit`.
+A rule is a mode string, or an object with `mode`, `expected` (match only; without it the baseline's value is the reference) and `paths` (dotted names inside the settings response, tried in order, for a release whose body differs). Command-line options override the file. `baseline_controller`, `template_projects` and `template_naming` are for `cct-settings-audit`; `baseline`, `sites`, `types` and `controllers.NAME` (a per-controller baseline) are for `cct-site-audit`.
 
 Shared behaviour: the settings are read with the per-site endpoints and the version-aware registry; failures are recorded as `ERROR` cells and the run continues; requests are paced (`--delay`, default 0.1 s) and 429, 502, 503, 504 and connection errors are retried (`--retries`, default 3, `Retry-After` honoured, capped at 60 s); a 401 triggers one new login; secrets (shared secrets, passwords, communities) are never read into the report. Exit status: `0` every check passed, `2` a check failed, a required setting is not set or a value could not be read, `1` the audit could not run (usage, login, configuration).
 
@@ -191,6 +192,25 @@ Compares separate Catalyst Center deployments. Only each deployment's **Global**
 - **Releases.** Each controller's release is detected (or pinned with `CATALYST_API_VERSION`) and shown in the Summary. A setting the release does not serve is `N/A`. When two controllers run different releases and the response of one side has no such field at all, the cell is `N/A` with a note, not a failure. Different values are failures whatever the releases. On the same release an absent field is treated as not set.
 - **Failures.** A controller that cannot be reached or logged in to, has no Global site, or fails on one endpoint produces `ERROR` cells; the others are still compared. If the baseline controller cannot be read, presence checks still run and match checks are `ERROR`. In the console a controller-wide failure is one line.
 - **Output.** `controller_audit_TIMESTAMP.xlsx` (or `-o NAME`): `Summary` (baseline, counts, each controller's release and notes), `Matrix` (one row per setting, one column per controller, baseline first), `Values`, `Failures` (Setting, Controller, Status, Release, Rule, Reason, Found, Expected) and `Rules`.
+
+#### CLI templates (`cct-settings-audit --templates`)
+
+An opt-in expansion of the controller audit, off by default. `--templates` runs the template checks in the same run, after the settings checks, and adds them to the same workbook. `--templates-only` skips the settings checks. Read-only (GET only).
+
+```bash
+cct-settings-audit --baseline-controller ABCD --all --templates --project "Example Project"
+cct-settings-audit --baseline-controller ABCD --all --templates-only
+cct-settings-audit --list-naming-rules
+```
+
+- **Site code.** Each controller's `NAME` is its 4-letter site code. There is no separate site-code setting. It is matched case-insensitively and counts as part of a name only between separators (`-`, `_`, `.`, space) or at either end, so `ABCD-Access` and `Access_abcd` contain `ABCD` while `ABCDE-Access` does not. A `NAME` that is not four letters is used as-is, with a note.
+- **Project (required).** Only templates in one Template Programmer project per controller are read. The project comes from `--project` (repeatable; each controller is audited in the one listed name that exists on it, matched ignoring case; two existing candidates is an `ERROR`), else the config file (`controllers.NAME.template_projects`, then `template_projects`), else `TEMPLATE_PROJECT` for that controller. The command line and the config override `controllers.env`. When a controller has none the run stops before any request and names the controllers lacking one.
+- **Naming standard.** A template whose name contains its own controller's site code is a finding, with a suggested name without it. The rules are listed in one table, `DEFAULT_NAMING_RULES` in `audit_template_rules.py`, and switched per run with `"template_naming"` in the config file (`forbid` or `ignore`). Only `site_code_in_name` exists today.
+- **Missing and extra.** Templates are matched across controllers by name with the site code removed (case-insensitive, separators `-`, `_`, `.` and space unified). On the baseline but not on a controller is `MISSING`; on a controller but not on the baseline is `EXTRA`. A name that matches more than one template on a controller is an `ERROR` (ambiguous).
+- **Content.** For templates present on both sides the latest committed version is read (`latestVersion=true`); a template with no committed version is compared as saved. The Summary sheet states this. Before comparing, the site code is replaced by a placeholder, line endings are unified and trailing white space and outer blank lines are removed. Different bodies and different parameter names are `FAIL`, with a limited unified diff (`--max-diff-lines`, default 40) and a sha256 hash (first 16 hex characters shown). Different default values of the same parameter are `LOW`: reported but they do not change the exit status. Secret-looking values in diffs are redacted and the console never prints template text.
+- **Releases.** The Template Programmer paths are the same on 2.3.7.9, 2.3.7.11, 3.1.6 and 3.2.3. An endpoint or field a release does not serve is `N/A`, not a failure, so controllers on different releases can be compared. See [docs/api-compatibility.md](docs/api-compatibility.md#cli-template-audit).
+- **Output.** The controller workbook gains `Templates` (one row per match key, one column per controller, plus content and naming columns), `Content diffs`, `Template failures` and `Template rules`, and a "CLI templates" part of `Summary`. With `--templates-only` the workbook has `Summary`, `Templates`, `Content diffs`, `Failures` and `Rules`. A controller or template that cannot be read is an `ERROR` cell and the run continues. Requests are paced, retried and re-logged-in like the settings reads.
+- **Exit status.** The worst of the two parts: `1` could not run, else `2` if anything failed or could not be read, else `0`.
 
 #### Auditing sites (`cct-site-audit`)
 
@@ -234,7 +254,7 @@ scripts/install_hooks.sh
 ## Safety
 
 - `update_buildings.py` writes nothing unless `--commit` is passed.
-- `settings_audit.py` and `site_audit.py` only read settings: one GET per controller or site and endpoint.
+- `settings_audit.py` (also with `--templates`) and `site_audit.py` only read: GET requests only.
 - `run_commands.py`, `check_cdp_isis.py` and `check_redundancy.py` use read-only CLI through the command runner; resync affects inventory only.
 - Scripts can touch many devices. Confirm scope before a live run, and prefer dry runs and mocks first.
 - Keep credentials in `.env` / `controllers.env` only. Exports and reports may contain inventory data and are gitignored by default; do not commit them.

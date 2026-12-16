@@ -16,6 +16,9 @@ block is one location. Tools then take `--controller NAME` or `--all`.
 Each controller can set `CATALYST_API_VERSION` (for example `3.1.6`) to pin the
 release the tools assume. Left empty or `auto`, the release is read from the
 controller after login. See catalyst_versions.py and catalyst_endpoints.py.
+
+For the template audit, `NAME` is the controller's 4-letter site code, and the
+optional `TEMPLATE_PROJECT` names the Template Programmer project to audit.
 """
 
 import base64
@@ -133,7 +136,9 @@ class Controller:
     One Catalyst Center: host, credentials, and the API URLs for its release.
 
     api_version is the optional CATALYST_API_VERSION override. Empty means the
-    release is detected after login (see auth.get_token).
+    release is detected after login (see auth.get_token). template_project is
+    the optional TEMPLATE_PROJECT (the template audit's project; empty = none).
+    The controller's NAME doubles as its site code in the template audit.
     """
 
     name: str
@@ -142,6 +147,7 @@ class Controller:
     auth_header: str
     verify_ssl: bool
     api_version: str = ""
+    template_project: str = ""
 
     @property
     def base_url(self):
@@ -312,6 +318,7 @@ def controllers_from_text(text):
             auth_header=header,
             verify_ssl=verify_ssl,
             api_version=api_version,
+            template_project=(data.get("TEMPLATE_PROJECT") or "").strip(),
         ))
     return controllers
 
@@ -338,6 +345,7 @@ def controller_from_environ():
         api_version=_api_version_value(
             {"CATALYST_API_VERSION": os.getenv("CATALYST_API_VERSION")}, name
         ),
+        template_project=(os.getenv("TEMPLATE_PROJECT") or "").strip(),
     )
 
 

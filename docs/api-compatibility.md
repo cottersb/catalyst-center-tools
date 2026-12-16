@@ -88,7 +88,7 @@ Other differences found in the same comparison, not used by the tools:
 
 ## Cross-site settings audit
 
-`settings_audit.py` and `site_audit.py` (`cct-settings-audit` and `cct-site-audit`, see the README) reads the endpoints above through
+`settings_audit.py` and `site_audit.py` (`cct-settings-audit` and `cct-site-audit`, see the README) read the endpoints above through
 `call_variants`, once per site and endpoint, with the query `_inherited=true` so
 settings inherited from a parent site are returned. Rules, response paths and
 their default classification are in `audit_rules.py`; the body helpers are in
@@ -155,6 +155,59 @@ Not verified without a live controller:
 - Which fields really differ between releases. The "absent on one release" rule
   is a safeguard, not a map of known differences. A default value that differs
   between releases would show as a failure.
+
+## CLI template audit
+
+`settings_audit.py --templates` (see the README) reads the Template Programmer
+endpoints below through `call_variants`. They are registered in
+`catalyst_endpoints.py` (`template_projects`, `template_list`,
+`template_details`); the body adapters are `normalize_project`,
+`normalize_template_summary`, `template_detail` and `listing` in
+`catalyst_shapes.py`.
+
+| Operation | Path (relative to `/dna/intent/api`) | 2.3.7.9 | 2.3.7.11 | 3.1.6 | 3.2.3 |
+|-----------|--------------------------------------|:-------:|:--------:|:-----:|:-----:|
+| Projects (paged) | `v2/template-programmer/project` | yes | yes | yes | yes |
+| Projects (fallback) | `v1/template-programmer/project` | yes | yes | yes | yes |
+| Templates (paged, `offset` 1-based, `limit` up to 500) | `v2/template-programmer/template?projectId=` | yes | yes | yes | yes |
+| Templates (fallback, whole list) | `v1/template-programmer/template?projectId=` | yes | yes | yes | yes |
+| Template with body and parameters | `v1/template-programmer/template/{templateId}?latestVersion=true` | yes | yes | yes | yes |
+
+Behaviour:
+
+- The v2 reads are tried first and remembered. A 404, 405, 410 or 501 falls
+  back to the v1 read. The v1 list is a bare array of summaries named
+  `templateId` (v2 uses `id`) with `versionsInfo`; it does not page.
+- An endpoint that no variant serves is `N/A` for that controller, with no
+  finding, so a mixed-release run still completes.
+- The details read returns the template as saved with `latestVersion=true`
+  selecting the latest committed version. The body is `templateContent`, the
+  variables are `templateParams` (`parameterName`, `defaultValue`), and the
+  attributes compared are `language`, `softwareType`, `softwareVariant`,
+  `softwareVersion`, `deviceTypes`, `composite` and `containingTemplates`.
+- A field missing from the reply of one controller, where the two run
+  different releases, is not compared (`N/A` note on the Content diffs sheet).
+  On the same release a missing field counts as empty.
+
+Verified only against the published API descriptions of the four releases and
+mocked tests per release (2.3.7.9, 2.3.7.11, 3.1.6, 3.2.3); nothing here was
+checked against a live controller. Not verified:
+
+- That every release answers the v2 project and template reads with the
+  documented `response` wrapper and `offset` / `limit` paging, and the
+  response key names above.
+- That `latestVersion=true` returns the latest committed version (not the
+  working copy) on every release, and what the details of a template with no
+  committed version look like. The audit treats a template with no
+  `versionsInfo` entry as "compared as saved".
+- That `includeVersionDetails` is honoured on the v2 list and that
+  `versionsInfo` is present on v1 summaries of all releases.
+- Which template fields exist only on some releases. The "missing on one side
+  of different releases" rule is a safeguard, not a map of known differences.
+- The behaviour of composite templates (`containingTemplates`) across releases.
+- Whether the project list can be filtered by name. The audit lists every
+  project and matches the configured name itself (ignoring case).
+- Throttling limits on the template endpoints.
 
 ## How the tools choose a path
 

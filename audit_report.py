@@ -202,6 +202,12 @@ def write_compare_workbook(result, path):
     """
     if not HAS_OPENPYXL:
         return False
+    build_compare_workbook(result).save(Path(path))
+    return True
+
+
+def build_compare_workbook(result):
+    """The controller comparison workbook, not yet saved (the template audit adds sheets to it)."""
     rules = list(result.rules)
     controllers = [site["id"] for site in result.sites]
     baseline = result.baseline["id"]
@@ -295,8 +301,7 @@ def write_compare_workbook(result, path):
             _put(rules_sheet, row, column, value)
     _finish(rules_sheet)
 
-    workbook.save(Path(path))
-    return True
+    return workbook
 
 
 if __name__ == "__main__":
