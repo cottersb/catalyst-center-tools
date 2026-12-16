@@ -25,7 +25,7 @@ def test_en_uplinks_include_daisy_chain_in_dp_and_ds():
         {"neighbor": "SITE-IN-01", "local_interface": "Te1/1/1", "remote_interface": "Te1/1/1"},
         {"neighbor": "SITE-DP-01", "local_interface": "Te1/1/2", "remote_interface": "Te1/0/1"},
         {"neighbor": "SITE-DS-01", "local_interface": "Te1/1/3", "remote_interface": "Te1/0/1"},
-        {"neighbor": "ap-3800.lab.local", "local_interface": "Gi1/0/10", "remote_interface": "Gi0"},
+        {"neighbor": "ap-3800.example.com", "local_interface": "Gi1/0/10", "remote_interface": "Gi0"},
     ]
     buckets = classify_cdp_links(cdp, "EN")
     assert len(buckets["uplinks"]) == 4

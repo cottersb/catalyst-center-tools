@@ -58,12 +58,20 @@ def _parse_env_lines(lines):
     return data
 
 
+def _local_file(name):
+    """./name when present, else name next to this module (source checkouts)."""
+    cwd_path = Path.cwd() / name
+    if cwd_path.is_file():
+        return cwd_path
+    return Path(__file__).resolve().parent / name
+
+
 def _load_env_file(path=None):
     """
     Load KEY=VALUE pairs from a .env file, replacing any value already set.
     """
     if path is None:
-        path = Path(__file__).resolve().parent / ".env"
+        path = _local_file(".env")
     else:
         path = Path(path)
 
@@ -303,7 +311,7 @@ def controllers_file_path(path=None):
     env_path = os.getenv("CATALYST_CONTROLLERS_FILE")
     if env_path:
         return Path(env_path)
-    return Path(__file__).resolve().parent / "controllers.env"
+    return _local_file("controllers.env")
 
 
 def load_controllers(path=None):

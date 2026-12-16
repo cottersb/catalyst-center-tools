@@ -24,7 +24,7 @@ def test_get_all_devices_includes_inventory_fields(make_mock_requests):
     make_mock_requests(total=3)
     devices = get_all_devices(token=MOCK_TOKEN)
     assert len(devices) == 3
-    assert devices[0]["hostname"] == "sw-1.lab.local"
+    assert devices[0]["hostname"] == "sw-1.example.com"
     assert devices[0]["platformId"] == "C9300-48P"
 
 

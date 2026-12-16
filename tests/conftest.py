@@ -16,7 +16,7 @@ def make_devices(total):
     return [
         {
             "id": f"dev-{i}",
-            "hostname": f"sw-{i}.lab.local",
+            "hostname": f"sw-{i}.example.com",
             "platformId": "C9300-48P",
             "serialNumber": f"FCW{i:08d}",
             "softwareVersion": "17.9.4a",

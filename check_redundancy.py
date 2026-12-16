@@ -1,22 +1,13 @@
 """
-Fabric uplink / interconnect redundancy audit via CDP.
+Uplink / interconnect redundancy audit via CDP.
 
 Scope (devices audited)
 -----------------------
-Inventory hostnames containing role markers (case-insensitive), with dashes:
-  -EN-  -IN-  -CP-  -BN-  -DS-
+Inventory hostnames containing role markers (case-insensitive, with dashes).
+See ROLE_MARKERS, AUDIT_ROLES and --markers.
 
-Peer roles (seen on CDP; not necessarily audited as locals)
-----------------------------------------------------------
-  -DP-  -FR-  (plus the same fabric markers above)
-
-Topology rules (what counts as an uplink vs interconnect)
----------------------------------------------------------
-  EN  uplinks → EN (daisy-chain), IN (normal), DP, or DS
-  IN  uplinks → BN ; interconnects → IN
-  BN  uplinks → FR ; interconnects → BN
-  DS  uplinks → IN or BN
-  CP  uplinks → BN or IN
+Uplink and interconnect rules per role are defined by UPLINK_PEER_ROLES and
+INTERCONNECT_PEER_ROLES below.
 
 Default check: each audited device should have at least --min-uplinks (2)
 qualifying uplink CDP adjacencies. Interconnect counts are reported but do
@@ -33,7 +24,7 @@ Method
 Examples
 --------
   python check_redundancy.py
-  python check_redundancy.py -o fabric_redundancy
+  python check_redundancy.py -o redundancy_report
   python check_redundancy.py --min-uplinks 2 --no-retry
 """
 
@@ -99,7 +90,7 @@ DEFAULT_MIN_UPLINKS = 2
 
 def classify_role(hostname, role_markers=None):
     """
-    Return fabric role code (EN, IN, ...) if hostname contains a known marker.
+    Return the role code if hostname contains a known marker.
 
     Markers are matched case-insensitively. If multiple markers match (rare),
     the first in ROLE_MARKERS insertion order wins.
@@ -323,7 +314,7 @@ def write_links_csv(path, link_rows):
 def build_parser():
     p = argparse.ArgumentParser(
         description=(
-            "Check fabric uplink redundancy from CDP: EN/IN/CP/BN/DS should "
+            "Check uplink redundancy from CDP: each audited role should "
             "have enough role-appropriate uplinks (default min 2)."
         ),
     )

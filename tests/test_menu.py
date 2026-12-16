@@ -115,14 +115,14 @@ def test_run_uses_cli_defaults(choice, module, argv):
 
 def test_several_controllers_all(monkeypatch, tmp_path):
     path = tmp_path / "controllers.env"
-    write_controllers(path, ["austin", "dallas", "houston"])
+    write_controllers(path, ["site_a", "site_b", "site_c"])
     use_locations(monkeypatch, path)
     calls, runner = recording_runner()
     code, output, feed = run_menu(["4", "1", "1", "", "7"], runner)
     assert code == 0
     assert calls == [("power_report", ["--all"])]
     text = "\n".join(output)
-    assert "Configured locations: austin, dallas, houston" in text
+    assert "Configured locations: site_a, site_b, site_c" in text
     assert "All locations" in text
     args = power_parser().parse_args(calls[0][1])
     assert args.all is True
@@ -132,39 +132,39 @@ def test_several_controllers_all(monkeypatch, tmp_path):
 
 def test_several_controllers_checkbox(monkeypatch, tmp_path):
     path = tmp_path / "controllers.env"
-    write_controllers(path, ["austin", "dallas", "houston"])
+    write_controllers(path, ["site_a", "site_b", "site_c"])
     use_locations(monkeypatch, path)
     calls, runner = recording_runner()
     code, output, feed = run_menu(["4", "1", "2", "1,3", "", "7"], runner)
     assert code == 0
     assert calls == [(
         "power_report",
-        ["--controller", "austin", "--controller", "houston"],
+        ["--controller", "site_a", "--controller", "site_c"],
     )]
     text = "\n".join(output)
     assert "Select locations" in text
-    assert "austin" in text and "houston" in text
+    assert "site_a" in text and "site_c" in text
     args = power_parser().parse_args(calls[0][1])
-    assert args.controller == ["austin", "houston"]
+    assert args.controller == ["site_a", "site_c"]
     assert args.all is False
     assert feed.remaining == []
 
 
 def test_buildings_asks_for_one_location_and_never_all(monkeypatch, tmp_path):
     path = tmp_path / "controllers.env"
-    write_controllers(path, ["austin", "dallas", "houston"])
+    write_controllers(path, ["site_a", "site_b", "site_c"])
     use_locations(monkeypatch, path)
     calls, runner = recording_runner()
     code, output, feed = run_menu(["5", "1", "2", "", "7"], runner)
     assert code == 0
-    argv = ["export", "-o", "buildings_current.csv", "--controller", "dallas"]
+    argv = ["export", "-o", "buildings_current.csv", "--controller", "site_b"]
     assert calls == [("update_buildings", argv)]
     text = "\n".join(output)
     assert "All locations" not in text
     assert "--all" not in text
     args = buildings_parser().parse_args(argv)
     assert args.command == "export"
-    assert args.controller == ["dallas"]
+    assert args.controller == ["site_b"]
     assert feed.remaining == []
 
 
@@ -310,7 +310,7 @@ def test_apply_commit_decline_does_not_run(monkeypatch, tmp_path):
 
 def test_controllers_file_error_does_not_start(monkeypatch, tmp_path):
     path = tmp_path / "controllers.env"
-    path.write_text("NAME=austin\nCATALYST_IP=10.1.1.1\n", encoding="utf-8")
+    path.write_text("NAME=site_a\nCATALYST_IP=10.1.1.1\n", encoding="utf-8")
     use_locations(monkeypatch, path)
     calls, runner = recording_runner()
     code, output, feed = run_menu(["4", "1", "4", "7"], runner)
@@ -318,6 +318,6 @@ def test_controllers_file_error_does_not_start(monkeypatch, tmp_path):
     assert calls == []
     text = "\n".join(output)
     assert "Error:" in text
-    assert "austin" in text
+    assert "site_a" in text
     assert "change-me" not in text
     assert feed.remaining == []
