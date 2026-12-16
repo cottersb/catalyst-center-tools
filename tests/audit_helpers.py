@@ -371,3 +371,37 @@ def compare_cli(monkeypatch, world, tmp_path):
 def two_controllers(add):
     add("controller_a", "3.1.6")
     add("controller_b", "3.2.3", wired=False, others=[("region_x", "area")])
+
+
+TOKEN = "TOKEN-VALUE-0123456789"
+
+
+class FederationWorld:
+    def __init__(self, monkeypatch, tmp_path):
+        self.monkeypatch, self.tmp_path = monkeypatch, tmp_path
+        self.servers, self.deployments, self.blocks = {}, {}, []
+        monkeypatch.setenv("CATALYST_CONTROLLERS_FILE", str(tmp_path / "controllers.env"))
+        monkeypatch.setattr(settings_audit, "get_token", lambda controller: TOKEN)
+        monkeypatch.setattr(requests, "get", self._route)
+
+    def add(self, code, release="3.1.6", project=PROJECT, env_project=True, **kwargs):
+        lines = [
+            f"NAME={code}", f"CATALYST_IP={code.lower()}.example.test", "CATALYST_USERNAME=admin",
+            "CATALYST_PASSWORD=change-me", f"CATALYST_API_VERSION={release}",
+        ]
+        if env_project:
+            lines.append(f"TEMPLATE_PROJECT={project}")
+        self.blocks.append("\n".join(lines))
+        self.servers[code] = TemplateServer(release, code, project=project, **kwargs)
+        self.deployments[code] = Deployment(release, f"gid-{code}")
+        (self.tmp_path / "controllers.env").write_text("\n\n".join(self.blocks) + "\n", encoding="utf-8")
+        return self.servers[code]
+
+    def _route(self, url, **kwargs):
+        code = urlparse(url).hostname.split(".")[0].upper()
+        if "/template-programmer/" in url:
+            return self.servers[code].get(url, **kwargs)
+        return self.deployments[code].get(url, **kwargs)
+
+    def out(self, name="report"):
+        return str(self.tmp_path / name)

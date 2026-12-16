@@ -168,7 +168,8 @@ def test_controller_comparison_prints_progress_then_a_summary(compare_cli, tmp_p
     assert "    controller_a: ntp.servers: PASS" in lines
     assert index("[2/2] controller_b") < index("Baseline controller controller_a; controllers compared: 2")
     assert index("controllers compared") < index("Report:")
-    assert lines[-1] == "Report: progress.xlsx"
+    assert lines[-4] == "Report: progress.xlsx"
+    assert lines[-1].startswith("Exit status")
     assert (tmp_path / "progress.xlsx").is_file()
     assert "FAIL 1" in out
 
@@ -207,7 +208,8 @@ def test_site_audit_prints_progress_and_summary(compare_cli, tmp_path, capsys, m
     assert code in (0, 2)
     assert "Logging in to controller_a" in out
     assert "[1/1] Global (baseline)" in out
-    assert out.splitlines()[-1] == "Report: persite.xlsx"
+    assert out.splitlines()[-2] == "Report: persite.xlsx"
+    assert out.splitlines()[-1].startswith("Exit status")
 
 
 def test_site_audit_rejects_the_controller_baseline_option(capsys):

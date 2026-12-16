@@ -159,8 +159,8 @@ def test_body_normalization_unifies_whitespace_and_masks_the_site_code():
 
 
 def test_a_real_difference_changes_the_hash():
-    a = content.normalize_body("ntp server 192.0.2.1", CODE)
-    b = content.normalize_body("ntp server 192.0.2.2", CODE)
+    a = content.normalize_body("ntp server time-a.example.test", CODE)
+    b = content.normalize_body("ntp server time-b.example.test", CODE)
     assert content.content_hash(a) != content.content_hash(b)
     assert len(content.short_hash(content.content_hash(a))) == content.HASH_LENGTH
 
@@ -235,11 +235,11 @@ def test_identical_templates_with_different_site_codes_have_no_differences():
 
 
 def test_body_difference_is_a_failure_with_a_diff_and_hashes():
-    other = parsed("EFGH", templateContent="hostname EFGH-sw1\nvlan $vlan\nntp server 192.0.2.1\n")
+    other = parsed("EFGH", templateContent="hostname EFGH-sw1\nvlan $vlan\nntp server time-b.example.test\n")
     differences, _ = compare(parsed(), other)
     (body,) = differences
     assert (body.aspect, body.severity) == ("body", content.FAIL)
-    assert "+ntp server 192.0.2.1" in body.diff
+    assert "+ntp server time-b.example.test" in body.diff
     assert body.baseline_value != body.value
 
 

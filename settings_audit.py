@@ -211,6 +211,7 @@ def print_template_summary(result, limit=25):
         )
     say(f"Match keys: {len(result.keys)}; matched templates compared: {counts['matched']}")
     say(f"Template requests: {result.requests_made} ({result.retried} retried)")
+    say(f"Compared after masking: {result.ignore.describe()}")
     say(
         f"Naming {counts['naming']}  Missing {counts['missing']}  Extra {counts['extra']}  "
         f"Content {counts['content']}  Errors {counts['error']}  "
@@ -218,6 +219,32 @@ def print_template_summary(result, limit=25):
     )
     for line in template_problem_lines(result.problems(), limit):
         say(line)
+
+
+def overall_lines(settings_result, template_result, status):
+    """Why the exit status is what it is: the counts per category and the status line."""
+    parts = []
+    errors = 0
+    if template_result is not None:
+        counts = template_result.counts()
+        parts += [
+            f"naming findings {counts['naming']}",
+            f"missing templates {counts['missing']}",
+            f"extra templates {counts['extra']}",
+            f"content diffs {counts['content']}",
+        ]
+        errors += counts["error"]
+    if settings_result is not None:
+        counts = settings_result.counts()
+        parts.append(f"settings failures {counts[audit_engine.FAIL]}")
+        errors += counts[audit_engine.ERROR]
+    parts.append(f"errors {errors}")
+    sheets = "the Failures sheet of the report"
+    if settings_result is not None and template_result is not None:
+        sheets = "the Failures and Template failures sheets of the report"
+    elif template_result is not None:
+        sheets = "the Failures sheet of the report"
+    return ["", "Findings: " + ", ".join(parts), audit_console.exit_line(status, sheets)]
 
 
 def _compare_controllers(args):
@@ -287,6 +314,7 @@ def _compare_controllers(args):
                 say(f"  {controller.name}: project {' / '.join(projects[controller.name])}")
             for rule in args._naming:
                 say(f"  naming rule {rule.key}: {rule.mode}")
+            say(f"  template content compared after masking: {args._ignore.describe()}")
             template_result = audit_template_engine.run_template_audit(
                 by_name[name],
                 others,
@@ -297,6 +325,7 @@ def _compare_controllers(args):
                 retries=retries,
                 timeout=args.timeout,
                 max_diff_lines=args.max_diff_lines or audit_template_content.DEFAULT_MAX_DIFF_LINES,
+                ignore=args._ignore,
                 log=say,
             )
     except (
@@ -326,6 +355,8 @@ def _compare_controllers(args):
     for part in (settings_result, template_result):
         if part is not None:
             status = config.worst_status(status, part.exit_status)
+    for line in overall_lines(settings_result, template_result, status):
+        say(line)
     return status
 
 
@@ -348,6 +379,7 @@ def main(argv=None, *, prog=None):
     try:
         audit_cli.load_rules(args)
         args._naming = audit_template_rules.apply_naming_overrides(args._config.get("template_naming"))
+        args._ignore = audit_template_rules.apply_ignore_overrides(args._config.get("template_ignore"))
     except audit_rules.RulesError as exc:
         return audit_console.fail(parser, str(exc))
     if args.list_settings:

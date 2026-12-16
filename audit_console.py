@@ -22,12 +22,26 @@ def say(message=""):
     print(message, flush=True)
 
 
+EXIT_MEANING = {
+    0: "no findings",
+    1: "could not run",
+}
+
+
+def exit_line(status, report_sheets="the Failures sheet of the report"):
+    """The closing line that says what the exit status means."""
+    if status == 2:
+        return f"Exit status 2: findings reported (see {report_sheets})"
+    return f"Exit status {status}: {EXIT_MEANING.get(status, 'see above')}"
+
+
 def fail(parser, message, *hints):
     """Usage, the error, and optional hints on stderr. Returns 1."""
     parser.print_usage(sys.stderr)
     print(f"Error: {message}", file=sys.stderr)
     for hint in hints:
         print(hint, file=sys.stderr)
+    print(exit_line(1), file=sys.stderr)
     return 1
 
 
@@ -38,6 +52,7 @@ def cannot_start(error):
         "Check controllers.env and .env (see controllers.env.example and .env.example).",
         file=sys.stderr,
     )
+    print(exit_line(1), file=sys.stderr)
     return 1
 
 
