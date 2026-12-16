@@ -32,6 +32,7 @@ import requests
 from auth import auth_headers, get_token
 import config
 from devices import device_index, device_uuid, get_all_devices, resync_devices
+from excel_util import HAS_OPENPYXL, Workbook, fit_columns, wrap_cells
 from task_status import (
     download_and_parse_file,
     extract_file_id,
@@ -62,14 +63,6 @@ RETRYABLE_FAILURE_HINTS = (
     "ncclient",
     "netconf",
 )
-
-try:
-    from openpyxl import Workbook
-    from openpyxl.styles import Alignment
-
-    HAS_OPENPYXL = True
-except ImportError:
-    HAS_OPENPYXL = False
 
 # Metadata columns always written first; command columns follow dynamically.
 _PREFERRED_COLUMNS = [
@@ -500,13 +493,8 @@ def export_to_excel(data, filename):
         ws.append([row.get(h, "") for h in headers])
 
     ws.freeze_panes = "A2"
-    for col in ws.columns:
-        max_len = max(len(str(cell.value or "")) for cell in col)
-        ws.column_dimensions[col[0].column_letter].width = min(max_len + 3, 90)
-
-    for row in ws.iter_rows():
-        for cell in row:
-            cell.alignment = Alignment(vertical="top", wrap_text=True)
+    fit_columns(ws, max_width=90)
+    wrap_cells(ws)
 
     wb.save(filename)
     print(f"Exported {len(data)} rows to {filename}")

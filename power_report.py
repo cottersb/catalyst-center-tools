@@ -25,14 +25,7 @@ from device_power import (
     insert_power_remaining,
     parse_csv,
 )
-
-try:
-    from openpyxl import Workbook
-    from openpyxl.styles import Alignment
-
-    HAS_OPENPYXL = True
-except ImportError:
-    HAS_OPENPYXL = False
+from excel_util import HAS_OPENPYXL, MISSING_MESSAGE, Workbook, fit_columns, wrap_cells
 
 # A whole cell: 60, 804.5, -12, or 1,825. Not an IP, a date, or text with units.
 _PLAIN_NUMBER = re.compile(r"^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$")
@@ -117,16 +110,8 @@ def export_xlsx(headers, rows, path):
                 cell[0].number_format = "#,##0"
 
     sheet.freeze_panes = "A2"
-    for column in sheet.columns:
-        width = 0
-        for cell in column:
-            lines = str(cell.value or "").splitlines() or [""]
-            width = max(width, max(len(line) for line in lines))
-        sheet.column_dimensions[column[0].column_letter].width = min(width + 3, 90)
-
-    for row in sheet.iter_rows():
-        for cell in row:
-            cell.alignment = Alignment(vertical="top", wrap_text=True)
+    fit_columns(sheet, max_width=90)
+    wrap_cells(sheet)
 
     workbook.save(path)
     return True
@@ -214,7 +199,7 @@ def _run_one(args, controller, multiple):
     )
     path = Path(f"{base}.xlsx")
     if not export_xlsx(headers, rows, path):
-        print("openpyxl is required to write the Excel report", file=sys.stderr)
+        print(MISSING_MESSAGE, file=sys.stderr)
         return 1
     print(f"Wrote {len(rows)} row(s) to {path}")
     return 0
@@ -223,7 +208,7 @@ def _run_one(args, controller, multiple):
 def main(argv=None):
     args = build_parser().parse_args(argv)
     if not HAS_OPENPYXL:
-        print("openpyxl is required to write the Excel report", file=sys.stderr)
+        print(MISSING_MESSAGE, file=sys.stderr)
         return 1
     return config.run_for_controllers(args, _run_one)
 

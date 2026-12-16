@@ -45,6 +45,7 @@ from pathlib import Path
 import audit_console
 import audit_rules
 from audit_console import say
+from excel_util import HAS_OPENPYXL, MISSING_MESSAGE
 
 try:
     import audit_cli
@@ -330,7 +331,7 @@ def _compare_controllers(args):
     else:
         written = audit_template_report.write_combined_workbook(settings_result, template_result, path)
     if not written:
-        print("Error: openpyxl is required to write the Excel report", file=sys.stderr)
+        print(f"Error: {MISSING_MESSAGE}", file=sys.stderr)
         return 1
     if settings_result is not None:
         print_compare_summary(settings_result, None)
@@ -377,8 +378,8 @@ def main(argv=None, *, prog=None):
             f"{', '.join(wrong)} apply to the template audit. Add --templates "
             "(or --templates-only) to run it.",
         )
-    if not audit_report.HAS_OPENPYXL:
-        print("Error: openpyxl is required to write the Excel report", file=sys.stderr)
+    if not HAS_OPENPYXL:
+        print(f"Error: {MISSING_MESSAGE}", file=sys.stderr)
         return 1
     return _compare_controllers(args)
 

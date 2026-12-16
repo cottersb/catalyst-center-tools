@@ -3,52 +3,32 @@
 from datetime import datetime
 from pathlib import Path
 
-from audit_engine import ERROR, FAIL, NA, PASS, site_type
 import audit_rules
+from audit_engine import ERROR, FAIL, NA, PASS, site_type
 from audit_rules import describe_rules
+from excel_util import (
+    HAS_OPENPYXL,
+    Font,
+    Workbook,
+    finish_sheet,
+    put_cell,
+    solid_fill,
+    write_table,
+)
 
-try:
-    from openpyxl import Workbook
-    from openpyxl.styles import Alignment, Font, PatternFill
-
-    HAS_OPENPYXL = True
-except ImportError:
-    HAS_OPENPYXL = False
-
-_FILLS = {}
 _COLORS = {PASS: "C6EFCE", FAIL: "FFC7CE", ERROR: "FFEB9C", NA: "D9D9D9"}
 
 
 def _fill(status):
-    if status not in _FILLS and status in _COLORS:
-        _FILLS[status] = PatternFill("solid", start_color=_COLORS[status], end_color=_COLORS[status])
-    return _FILLS.get(status)
+    color = _COLORS.get(status)
+    return solid_fill(color) if color else None
 
 
-def _put(sheet, row, column, value):
-    """Set a cell. Text is stored as text, so a value like "=1+1" is not a formula."""
-    cell = sheet.cell(row=row, column=column)
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        cell.value = value
-    else:
-        cell.value = "" if value is None else str(value)
-        cell.data_type = "s"
-    return cell
+RULES_HEADERS = ["Key", "Category", "Setting", "Mode", "Expected", "Response paths"]
 
 
-def _finish(sheet, header_rows=1):
-    for cell in sheet[header_rows]:
-        cell.font = Font(bold=True)
-    sheet.freeze_panes = sheet.cell(row=header_rows + 1, column=2)
-    for column in sheet.columns:
-        longest = 0
-        for cell in column:
-            lines = str(cell.value or "").splitlines() or [""]
-            longest = max(longest, max(len(line) for line in lines))
-        sheet.column_dimensions[column[0].column_letter].width = min(max(longest + 3, 8), 70)
-    for row in sheet.iter_rows():
-        for cell in row:
-            cell.alignment = Alignment(vertical="top", wrap_text=True)
+def _rule_kind(rule):
+    return "hard check (match)" if rule.mode == "match" else "required (presence)"
 
 
 def _by_rule(result):
@@ -66,7 +46,7 @@ def failure_rows(result):
             rule.category,
             rule.label,
             cell.key,
-            "hard check (match)" if rule.mode == "match" else "required (presence)",
+            _rule_kind(rule),
             cell.reason,
             cell.value,
             cell.expected,
@@ -107,38 +87,38 @@ def write_workbook(result, path):
         ("N/A", "the controller release does not serve this endpoint."),
     ]
     for row, (label, value) in enumerate(rows, start=1):
-        _put(summary, row, 1, label).font = Font(bold=True)
-        _put(summary, row, 2, value)
+        put_cell(summary, row, 1, label).font = Font(bold=True)
+        put_cell(summary, row, 2, value)
     for row, (status, text) in enumerate(legend, start=len(rows) + 2):
-        _put(summary, row, 1, status).fill = _fill(status)
-        _put(summary, row, 2, text)
+        put_cell(summary, row, 1, status).fill = _fill(status)
+        put_cell(summary, row, 2, text)
     summary.column_dimensions["A"].width = 18
     summary.column_dimensions["B"].width = 90
 
     matrix = workbook.create_sheet("Matrix")
-    _put(matrix, 1, 1, "Site")
-    _put(matrix, 1, 2, "Type")
+    put_cell(matrix, 1, 1, "Site")
+    put_cell(matrix, 1, 2, "Type")
     for column, rule in enumerate(rules, start=3):
-        _put(matrix, 1, column, f"{rule.category}: {rule.label}")
+        put_cell(matrix, 1, column, f"{rule.category}: {rule.label}")
     for row, site in enumerate(result.sites, start=2):
         label = site.get("siteNameHierarchy") or site.get("name")
         if baseline is not None and site.get("id") == baseline.get("id"):
             label = f"{label} (baseline)"
-        _put(matrix, row, 1, label)
-        _put(matrix, row, 2, site_type(site))
+        put_cell(matrix, row, 1, label)
+        put_cell(matrix, row, 2, site_type(site))
         for column, rule in enumerate(rules, start=3):
             cell = result.cell(site, rule.key)
-            target = _put(matrix, row, column, cell.status if cell else "")
+            target = put_cell(matrix, row, column, cell.status if cell else "")
             if cell is not None:
                 target.fill = _fill(cell.status)
-    _finish(matrix)
+    finish_sheet(matrix)
 
     values = workbook.create_sheet("Values")
-    _put(values, 1, 1, "Site")
+    put_cell(values, 1, 1, "Site")
     for column, rule in enumerate(rules, start=2):
-        _put(values, 1, column, f"{rule.category}: {rule.label}")
+        put_cell(values, 1, column, f"{rule.category}: {rule.label}")
     for row, site in enumerate(result.sites, start=2):
-        _put(values, row, 1, site.get("siteNameHierarchy") or site.get("name"))
+        put_cell(values, row, 1, site.get("siteNameHierarchy") or site.get("name"))
         for column, rule in enumerate(rules, start=2):
             cell = result.cell(site, rule.key)
             if cell is None:
@@ -146,29 +126,22 @@ def write_workbook(result, path):
             text = cell.value if cell.status in (PASS, FAIL) else cell.reason
             if cell.inherited:
                 text = f"{text} ({cell.inherited})"
-            _put(values, row, column, text)
-    _finish(values)
+            put_cell(values, row, column, text)
+    finish_sheet(values)
 
     failures = workbook.create_sheet("Failures")
-    headers = ["Site", "Status", "Category", "Setting", "Key", "Rule", "Reason",
-               "Found", "Expected", "Inherited"]
-    for column, header in enumerate(headers, start=1):
-        _put(failures, 1, column, header)
-    for row, values_row in enumerate(failure_rows(result), start=2):
-        for column, value in enumerate(values_row, start=1):
-            target = _put(failures, row, column, value)
-            if column == 2:
-                target.fill = _fill(value)
-    _finish(failures)
+    write_table(
+        failures,
+        ["Site", "Status", "Category", "Setting", "Key", "Rule", "Reason",
+         "Found", "Expected", "Inherited"],
+        failure_rows(result),
+        fills={2: _fill},
+    )
+    finish_sheet(failures)
 
     rules_sheet = workbook.create_sheet("Rules")
-    headers = ["Key", "Category", "Setting", "Mode", "Expected", "Response paths"]
-    for column, header in enumerate(headers, start=1):
-        _put(rules_sheet, 1, column, header)
-    for row, values_row in enumerate(describe_rules(rules), start=2):
-        for column, value in enumerate(values_row, start=1):
-            _put(rules_sheet, row, column, value)
-    _finish(rules_sheet)
+    write_table(rules_sheet, RULES_HEADERS, describe_rules(rules))
+    finish_sheet(rules_sheet)
 
     workbook.save(Path(path))
     return True
@@ -187,7 +160,7 @@ def compare_failure_rows(result):
             cell.site_name,
             cell.status,
             releases.get(cell.site_name, ""),
-            "hard check (match)" if rule.mode == "match" else "required (presence)",
+            _rule_kind(rule),
             cell.reason,
             cell.value,
             cell.expected,
@@ -231,15 +204,15 @@ def build_compare_workbook(result):
         ("Retries", result.retried),
     ]
     for row, (label, value) in enumerate(rows, start=1):
-        _put(summary, row, 1, label).font = Font(bold=True)
-        _put(summary, row, 2, value)
+        put_cell(summary, row, 1, label).font = Font(bold=True)
+        put_cell(summary, row, 2, value)
     row = len(rows) + 2
     for column, header in enumerate(("Controller", "Role", "Release", "Note"), start=1):
-        _put(summary, row, column, header).font = Font(bold=True)
+        put_cell(summary, row, column, header).font = Font(bold=True)
     for entry in result.entries:
         row += 1
         for column, value in enumerate((entry.name, entry.role, entry.release or "unknown", entry.note), start=1):
-            _put(summary, row, column, value)
+            put_cell(summary, row, column, value)
     legend = [
         ("PASS", "presence rule: set. match rule: equals the baseline controller's value."),
         ("FAIL", "presence rule: not set. match rule: differs from the baseline."),
@@ -248,8 +221,8 @@ def build_compare_workbook(result):
     ]
     row += 2
     for status, text in legend:
-        _put(summary, row, 1, status).fill = _fill(status)
-        _put(summary, row, 2, text)
+        put_cell(summary, row, 1, status).fill = _fill(status)
+        put_cell(summary, row, 2, text)
         row += 1
     summary.column_dimensions["A"].width = 22
     summary.column_dimensions["B"].width = 40
@@ -259,47 +232,40 @@ def build_compare_workbook(result):
     matrix = workbook.create_sheet("Matrix")
     values = workbook.create_sheet("Values")
     for sheet in (matrix, values):
-        _put(sheet, 1, 1, "Setting")
-    _put(matrix, 1, 2, "Rule")
+        put_cell(sheet, 1, 1, "Setting")
+    put_cell(matrix, 1, 2, "Rule")
     for column, head in enumerate(heads, start=3):
-        _put(matrix, 1, column, head)
+        put_cell(matrix, 1, column, head)
     for column, head in enumerate(heads, start=2):
-        _put(values, 1, column, head)
+        put_cell(values, 1, column, head)
     for row, rule in enumerate(rules, start=2):
         label = f"{rule.category}: {rule.label}"
-        _put(matrix, row, 1, label)
-        _put(matrix, row, 2, "match" if rule.mode == "match" else "presence")
-        _put(values, row, 1, label)
+        put_cell(matrix, row, 1, label)
+        put_cell(matrix, row, 2, "match" if rule.mode == "match" else "presence")
+        put_cell(values, row, 1, label)
         for column, name in enumerate(controllers):
             cell = result.cells.get((name, rule.key))
             if cell is None:
                 continue
-            target = _put(matrix, row, column + 3, cell.status)
+            target = put_cell(matrix, row, column + 3, cell.status)
             target.fill = _fill(cell.status)
             text = cell.value if cell.status in (PASS, FAIL) else cell.reason
-            _put(values, row, column + 2, text)
-    _finish(matrix)
-    _finish(values)
+            put_cell(values, row, column + 2, text)
+    finish_sheet(matrix)
+    finish_sheet(values)
 
     failures = workbook.create_sheet("Failures")
-    headers = ["Setting", "Controller", "Status", "Release", "Rule", "Reason", "Found", "Expected"]
-    for column, header in enumerate(headers, start=1):
-        _put(failures, 1, column, header)
-    for row, values_row in enumerate(compare_failure_rows(result), start=2):
-        for column, value in enumerate(values_row, start=1):
-            target = _put(failures, row, column, value)
-            if column == 3:
-                target.fill = _fill(value)
-    _finish(failures)
+    write_table(
+        failures,
+        ["Setting", "Controller", "Status", "Release", "Rule", "Reason", "Found", "Expected"],
+        compare_failure_rows(result),
+        fills={3: _fill},
+    )
+    finish_sheet(failures)
 
     rules_sheet = workbook.create_sheet("Rules")
-    headers = ["Key", "Category", "Setting", "Mode", "Expected", "Response paths"]
-    for column, header in enumerate(headers, start=1):
-        _put(rules_sheet, 1, column, header)
-    for row, values_row in enumerate(describe_rules(rules), start=2):
-        for column, value in enumerate(values_row, start=1):
-            _put(rules_sheet, row, column, value)
-    _finish(rules_sheet)
+    write_table(rules_sheet, RULES_HEADERS, describe_rules(rules))
+    finish_sheet(rules_sheet)
 
     return workbook
 
