@@ -98,3 +98,106 @@ def building_v2_body(payload, parent_id):
         if building.get(key) not in (None, ""):
             body[key] = building[key]
     return body
+
+
+# --- per-site settings bodies -------------------------------------------------
+
+# Keys that describe where a setting came from, not the setting itself.
+INHERITANCE_KEYS = ("inheritedSiteId", "inheritedSiteName")
+
+# Never copied into a report, whatever the endpoint returns.
+_SECRET_HINTS = ("secret", "password", "passphrase", "community", "token", "privatekey")
+
+
+def get_path(data, path):
+    """(found, value) for a dotted path through nested dicts."""
+    current = data
+    for part in path.split("."):
+        if not isinstance(current, dict) or part not in current:
+            return False, None
+        current = current[part]
+    return True, current
+
+
+def is_empty(value):
+    """True for None, blank text, and empty containers (also containers of only those)."""
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, dict):
+        return all(is_empty(v) for v in value.values())
+    if isinstance(value, (list, tuple, set)):
+        return all(is_empty(v) for v in value)
+    return False
+
+
+def _is_secret_key(key):
+    lowered = str(key).lower()
+    return any(hint in lowered for hint in _SECRET_HINTS)
+
+
+def clean_value(value, pick=None):
+    """
+    Setting value without inheritance markers, secrets, or empty members.
+
+    pick limits a dict to the named keys. Lists keep their order.
+    """
+    if isinstance(value, dict):
+        out = {}
+        for key, member in value.items():
+            if key in INHERITANCE_KEYS or _is_secret_key(key):
+                continue
+            if pick is not None and key not in pick:
+                continue
+            member = clean_value(member)
+            if not is_empty(member):
+                out[key] = member
+        return out
+    if isinstance(value, (list, tuple)):
+        return [member for member in (clean_value(m) for m in value) if not is_empty(member)]
+    return value
+
+
+def setting_value(body, paths, pick=None):
+    """
+    Value of a setting from a settings response.
+
+    Tries each dotted path in order and returns the first non-empty one as
+    (value, section), where section is the dict that carries the inheritance
+    markers for it. When every path is empty or absent the result is
+    (None, None). The path "*" means the whole response. The body may or may
+    not still be wrapped in 'response'.
+    """
+    data = unwrap(body)
+    if not isinstance(data, dict):
+        return None, None
+    for path in paths:
+        found, raw = (True, data) if path == "*" else get_path(data, path)
+        if not found:
+            continue
+        value = clean_value(raw, pick)
+        if is_empty(value):
+            continue
+        if isinstance(raw, dict):
+            return value, raw
+        parent = path.rsplit(".", 1)[0] if "." in path else None
+        section = get_path(data, parent)[1] if parent else data
+        return value, section if isinstance(section, dict) else {}
+    return None, None
+
+
+def inherited_from(section, site_id=None):
+    """
+    (site_id, site_name) a setting is inherited from, or None when the response
+    carries no marker or the marker names the site itself.
+    """
+    if not isinstance(section, dict):
+        return None
+    source_id = section.get("inheritedSiteId")
+    source_name = section.get("inheritedSiteName")
+    if not source_id and not source_name:
+        return None
+    if source_id and source_id == site_id:
+        return None
+    return (source_id or "", source_name or "")

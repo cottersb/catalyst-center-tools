@@ -62,7 +62,7 @@ Not verified without a live controller:
 
 ## Matrix: endpoints for a cross-site settings audit
 
-Registered now so a new audit can call them by name. Each takes the site id.
+Each takes the site id. Used by the settings audit (next section).
 
 | Registry name | Path under `/dna/intent/api/v1` | 2.3.7.9 | 2.3.7.11 | 3.1.6 | 3.2.3 |
 |---|---|---|---|---|---|
@@ -86,8 +86,58 @@ Other differences found in the same comparison, not used by the tools:
   `.../flexConnectNativeVlan` are in 3.1.6 and 3.2.3 but not in 2.3.7.9.
 - The 3.2.3 description marks the older discovery paths deprecated since 3.2.1, in favour of `/discoverys`.
 
-Settings bodies are not mapped here. Add the shape adapter (see below) when an
-audit reads a settings endpoint, and test it against captured responses.
+## Cross-site settings audit
+
+`settings_audit.py` (see the README) reads the endpoints above through
+`call_variants`, once per site and endpoint, with the query `_inherited=true` so
+settings inherited from a parent site are returned. Rules, response paths and
+their default classification are in `audit_rules.py`; the body helpers are in
+`catalyst_shapes.py` (`setting_value`, `inherited_from`).
+
+Release behaviour:
+
+- The nine per-site paths in the table are identical on 2.3.7.9, 2.3.7.11,
+  3.1.6 and 3.2.3, so the audit makes the same requests on each.
+- `site_location_server_settings` is served from 3.2 only. It is an optional
+  rule (`location_server`, off by default). On earlier releases the registry
+  has no path for it, the audit sends no request, and the cell is `N/A`. A
+  release outside the documented ranges that answers 404 is also `N/A`.
+- `network_settings_legacy` (the combined `/network?siteId=` read, gone from
+  3.2.3) is not used. The audit does not fall back to it.
+
+Body fields the default rules read (dotted paths under `response`):
+`ntp.servers`, `dns.domainName`, `dns.dnsServers` (or `dns.servers`),
+`dhcp.servers`, `timeZone.identifier`, `banner.{type,message}`,
+`aaaNetwork` and `aaaClient` (server type, protocol, server addresses),
+`imageDistribution.servers`, `cliCredentialsId.credentialsId`,
+`snmpv3CredentialsId` / `snmpv2cReadCredentialsId` (`credentialsId`),
+`wiredDataCollection.enableWiredDataCollection`,
+`wirelessTelemetry.enableWirelessTelemetry`, `snmpTraps.useBuiltinTrapServer`,
+`syslogs.useBuiltinSyslogServer`, `applicationVisibility.collector.collectorType`
+and `applicationVisibility.enableOnWiredAccessDevices`. Inheritance is read
+from `inheritedSiteId` / `inheritedSiteName` on the same section. Any field
+whose name contains secret, password, passphrase, community or token is dropped
+before the value is stored or compared.
+
+Not verified without a live controller:
+
+- That these field names and nesting match the response of each release. They
+  come from the published API descriptions, not captured responses. A path that
+  does not fit makes a presence rule report "not set" for every site; correct it
+  with `paths` in the audit config.
+- That `_inherited=true` is honoured on every release and that
+  `inheritedSiteId` / `inheritedSiteName` are returned for inherited values. If
+  they are not, inherited settings are still treated as set, but are not labelled.
+- What a site with nothing configured returns (an empty `response`, a missing
+  member, or an HTTP error). The audit treats the first two as "not set" and any
+  HTTP error other than 404/405/410/501 as `ERROR`.
+- The 404 case: a 404 is read as "endpoint not served" (`N/A`). A controller
+  that answers 404 for an unconfigured setting would be reported as `N/A`.
+- The body of `locationServerSettings` (any non-empty body counts as set).
+- Throttling limits. The defaults (0.1 s between requests, three retries) were
+  chosen without measuring a controller.
+- Behaviour on 2.3.7.11 and releases between the tested four.
+
 
 ## How the tools choose a path
 

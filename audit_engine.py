@@ -1,0 +1,458 @@
+"""
+Cross-site settings audit: fetch per-site settings and judge them against rules.
+
+Read-only. For each selected site the settings endpoints named by the active
+rules (audit_rules.py) are read once, with inherited values included, through
+the version-aware registry in catalyst_endpoints. One failing site or endpoint
+is recorded as an ERROR cell and the run continues.
+
+Cell statuses:
+  PASS   presence rule: set (directly or inherited). match rule: equals the
+         baseline (or the rule's expected value).
+  FAIL   presence rule: not set. match rule: differs.
+  ERROR  the value could not be read or compared (request failed, no baseline).
+  N/A    the release does not serve the endpoint.
+"""
+
+import json
+import time
+from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
+
+import requests
+
+import catalyst_endpoints
+import catalyst_shapes
+import sites as sites_api
+
+PASS, FAIL, ERROR, NA = "PASS", "FAIL", "ERROR", "N/A"
+STATUSES = (PASS, FAIL, ERROR, NA)
+
+RETRY_STATUSES = (429, 502, 503, 504)
+DEFAULT_DELAY = 0.1
+DEFAULT_RETRIES = 3
+DEFAULT_TIMEOUT = 60
+BACKOFF_SECONDS = 1.0
+MAX_WAIT_SECONDS = 60.0
+
+NOT_SET = "(not set)"
+
+
+class AuditError(Exception):
+    """The audit cannot run as asked (unknown site, no baseline, ...)."""
+
+
+# --- requests ------------------------------------------------------------------
+
+
+class AuditClient:
+    """
+    GET helper with pacing, retries and one re-login.
+
+    Requests start at least `delay` seconds apart. 429 and gateway errors are
+    retried with exponential backoff, honouring Retry-After (capped). A 401
+    triggers one token refresh through `refresh`.
+    """
+
+    def __init__(self, controller, token, *, delay=DEFAULT_DELAY, retries=DEFAULT_RETRIES,
+                 timeout=DEFAULT_TIMEOUT, refresh=None, sleep=None, clock=None):
+        self.controller = controller
+        self.token = token
+        self.delay = max(0.0, delay)
+        self.retries = max(0, retries)
+        self.timeout = timeout
+        self.refresh = refresh
+        self._sleep = sleep or (lambda seconds: time.sleep(seconds))
+        self._clock = clock or time.monotonic
+        self._last = None
+        self.requests_made = 0
+        self.retried = 0
+
+    def _pace(self):
+        if self._last is not None and self.delay:
+            wait = self.delay - (self._clock() - self._last)
+            if wait > 0:
+                self._sleep(wait)
+        self._last = self._clock()
+
+    def get(self, url, params=None):
+        attempt = 0
+        refreshed = False
+        while True:
+            self._pace()
+            headers = {"Accept": "application/json", "X-Auth-Token": self.token}
+            self.requests_made += 1
+            try:
+                response = requests.get(
+                    url,
+                    headers=headers,
+                    params=params,
+                    verify=self.controller.verify_ssl,
+                    timeout=self.timeout,
+                )
+            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+                if attempt >= self.retries:
+                    raise
+                wait = BACKOFF_SECONDS * (2 ** attempt)
+            else:
+                status = response.status_code
+                if status == 401 and self.refresh and not refreshed:
+                    refreshed = True
+                    self.token = self.refresh()
+                    continue
+                if status not in RETRY_STATUSES or attempt >= self.retries:
+                    return response
+                wait = _retry_after(response) or BACKOFF_SECONDS * (2 ** attempt)
+            attempt += 1
+            self.retried += 1
+            self._sleep(min(wait, MAX_WAIT_SECONDS))
+
+
+def _retry_after(response):
+    headers = getattr(response, "headers", None) or {}
+    try:
+        value = float(headers.get("Retry-After"))
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+@dataclass
+class Observation:
+    status: str  # "ok" | "na" | "error"
+    body: object = None
+    message: str = ""
+
+
+def _api_message(response):
+    try:
+        body = response.json()
+    except Exception:
+        return ""
+    if isinstance(body, dict):
+        for key in ("message", "detail", "errorMessage"):
+            text = body.get(key)
+            if isinstance(text, str) and text.strip():
+                return text.strip()[:160]
+        inner = body.get("response")
+        if isinstance(inner, dict):
+            for key in ("message", "detail"):
+                text = inner.get(key)
+                if isinstance(text, str) and text.strip():
+                    return text.strip()[:160]
+    return ""
+
+
+def fetch_setting(client, operation, site_id):
+    """Read one per-site settings endpoint. Never raises."""
+    controller = client.controller
+    try:
+        response, _variant = catalyst_endpoints.call_variants(
+            controller,
+            operation,
+            lambda url, variant: client.get(url, params={"_inherited": "true"}),
+            site_id=site_id,
+        )
+    except catalyst_endpoints.EndpointUnavailable as exc:
+        return Observation("na", message=str(exc))
+    except requests.exceptions.RequestException as exc:
+        return Observation("error", message=f"request failed ({type(exc).__name__})")
+    except Exception as exc:
+        return Observation("error", message=f"{type(exc).__name__}: {str(exc)[:160]}")
+
+    status = response.status_code
+    if catalyst_endpoints.is_missing(response):
+        return Observation("na", message=f"endpoint not served (HTTP {status})")
+    if not 200 <= status < 300:
+        detail = _api_message(response)
+        return Observation("error", message=f"HTTP {status}" + (f": {detail}" if detail else ""))
+    try:
+        return Observation("ok", body=response.json())
+    except ValueError:
+        return Observation("error", message="response was not JSON")
+
+
+# --- sites ----------------------------------------------------------------------
+
+
+def site_name(site):
+    return site.get("siteNameHierarchy") or site.get("name") or site.get("id") or ""
+
+
+def site_type(site):
+    attrs = sites_api._location_attributes(site)
+    return str(site.get("type") or attrs.get("type") or "").lower()
+
+
+def find_site(all_sites, reference):
+    """One site by id, full hierarchy name, or unique plain name."""
+    ref = (reference or "").strip()
+    for site in all_sites:
+        if site.get("id") == ref:
+            return site
+    lowered = ref.lower()
+    exact = [s for s in all_sites if site_name(s).lower() == lowered]
+    if len(exact) == 1:
+        return exact[0]
+    plain = [s for s in all_sites if str(s.get("name", "")).lower() == lowered]
+    if len(plain) == 1:
+        return plain[0]
+    if len(exact) > 1 or len(plain) > 1:
+        raise AuditError(f"site {reference!r} is ambiguous; use its full name or id")
+    raise AuditError(f"site {reference!r} not found")
+
+
+def select_sites(all_sites, patterns=None, types=None):
+    """
+    Sites matching any pattern (all when none) and any type (all when none).
+
+    A pattern is an id, a full hierarchy name, or a glob such as "Global/Area/*"
+    (case-insensitive). A pattern that matches nothing is an error.
+    """
+    wanted_types = {t.lower() for t in types or []}
+    chosen = []
+    seen = set()
+    if patterns:
+        for pattern in patterns:
+            lowered = pattern.strip().lower()
+            matched = [
+                s for s in all_sites
+                if s.get("id") == pattern.strip() or fnmatchcase(site_name(s).lower(), lowered)
+            ]
+            if not matched:
+                raise AuditError(f"no site matches {pattern!r}")
+            for site in matched:
+                if site.get("id") not in seen:
+                    seen.add(site.get("id"))
+                    chosen.append(site)
+    else:
+        chosen = list(all_sites)
+    if wanted_types:
+        chosen = [s for s in chosen if site_type(s) in wanted_types]
+    return [s for s in chosen if s.get("id")]
+
+
+# --- judging --------------------------------------------------------------------
+
+
+@dataclass
+class Extracted:
+    status: str  # "value" | "empty" | "na" | "error"
+    value: object = None
+    inherited: tuple = None
+    reason: str = ""
+
+
+def extract(rule, observation, site_id):
+    if observation.status == "na":
+        return Extracted("na", reason=observation.message)
+    if observation.status == "error":
+        return Extracted("error", reason=observation.message)
+    value, section = catalyst_shapes.setting_value(observation.body, rule.paths, rule.pick)
+    if value is None:
+        return Extracted("empty")
+    return Extracted("value", value=value, inherited=catalyst_shapes.inherited_from(section, site_id))
+
+
+def canonical(value):
+    """Comparable form: blanks are None, lists are order-insensitive."""
+    if catalyst_shapes.is_empty(value):
+        return None
+    if isinstance(value, dict):
+        return {
+            str(k): canonical(v)
+            for k, v in sorted(value.items(), key=lambda i: str(i[0]))
+            if not catalyst_shapes.is_empty(v)
+        }
+    if isinstance(value, (list, tuple)):
+        items = [canonical(v) for v in value if not catalyst_shapes.is_empty(v)]
+        return sorted(items, key=lambda v: json.dumps(v, sort_keys=True, default=str))
+    if isinstance(value, str):
+        return value.strip()
+    return value
+
+
+def display(value):
+    if catalyst_shapes.is_empty(value):
+        return NOT_SET
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, dict):
+        return "; ".join(f"{k}={display(v)}" for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return ", ".join(display(v) for v in value)
+    return str(value)
+
+
+@dataclass
+class Cell:
+    site_id: str
+    site_name: str
+    key: str
+    status: str
+    mode: str
+    value: str = ""
+    expected: str = ""
+    reason: str = ""
+    inherited: str = ""
+
+
+def _inherited_text(inherited, names):
+    if not inherited:
+        return ""
+    source_id, source_name = inherited
+    label = source_name or names.get(source_id) or source_id
+    return f"inherited from {label}" if label else "inherited"
+
+
+def judge(rule, extracted, baseline, is_baseline, site, names=None):
+    """
+    Cell for one site and rule.
+
+    baseline is the Extracted value of the baseline site for the same rule.
+    """
+    names = names or {}
+    cell = Cell(
+        site_id=site.get("id", ""),
+        site_name=site_name(site),
+        key=rule.key,
+        status=PASS,
+        mode=rule.mode,
+    )
+    if extracted.status == "na":
+        cell.status, cell.reason = NA, extracted.reason
+        return cell
+    if extracted.status == "error":
+        cell.status, cell.reason = ERROR, extracted.reason
+        return cell
+
+    actual = extracted.value if extracted.status == "value" else None
+    cell.value = display(actual)
+    cell.inherited = _inherited_text(extracted.inherited, names)
+
+    if rule.mode == "presence":
+        if actual is None:
+            cell.status, cell.reason = FAIL, "not set"
+        return cell
+
+    if rule.has_expected:
+        expected = rule.expected
+        cell.expected = display(expected)
+    elif is_baseline:
+        cell.expected = cell.value
+        cell.reason = "baseline"
+        return cell
+    elif baseline is None or baseline.status in ("na", "error"):
+        cell.status = ERROR
+        cell.reason = "baseline value unavailable" + (
+            f" ({baseline.reason})" if baseline is not None and baseline.reason else ""
+        )
+        return cell
+    else:
+        expected = baseline.value if baseline.status == "value" else None
+        cell.expected = display(expected)
+
+    if canonical(actual) != canonical(expected):
+        cell.status = FAIL
+        cell.reason = f"differs from {'expected value' if rule.has_expected else 'baseline'}"
+    return cell
+
+
+@dataclass
+class AuditResult:
+    controller: str
+    release: str
+    baseline: dict
+    sites: list
+    rules: tuple
+    cells: dict = field(default_factory=dict)
+    requests_made: int = 0
+    retried: int = 0
+
+    def cell(self, site, key):
+        return self.cells.get((site.get("id"), key))
+
+    def all_cells(self):
+        for site in self.sites:
+            for rule in self.rules:
+                cell = self.cell(site, rule.key)
+                if cell is not None:
+                    yield cell
+
+    def counts(self):
+        counts = {status: 0 for status in STATUSES}
+        for cell in self.all_cells():
+            counts[cell.status] += 1
+        return counts
+
+    def problems(self):
+        return [c for c in self.all_cells() if c.status in (FAIL, ERROR)]
+
+    @property
+    def exit_status(self):
+        return 2 if self.problems() else 0
+
+
+# --- run ------------------------------------------------------------------------
+
+
+def active_operations(rules):
+    seen = []
+    for rule in rules:
+        if rule.active and rule.operation not in seen:
+            seen.append(rule.operation)
+    return seen
+
+
+def run_audit(client, rules, *, baseline_ref=None, site_patterns=None, types=None,
+              release="", log=print):
+    """Audit the selected sites. Raises AuditError when it cannot start."""
+    rules = tuple(r for r in rules if r.active)
+    if not rules:
+        raise AuditError("every rule is set to ignore; nothing to audit")
+    needs_baseline = any(r.mode == "match" and not r.has_expected for r in rules)
+    if needs_baseline and not baseline_ref:
+        raise AuditError(
+            "a baseline site is required (--baseline or \"baseline\" in the config) "
+            "because some settings must equal the baseline"
+        )
+
+    try:
+        all_sites = sites_api.get_sites(client.token, controller=client.controller)
+    except Exception as exc:
+        raise AuditError(f"could not list sites: {exc}") from None
+    all_sites = [s for s in all_sites if isinstance(s, dict) and s.get("id")]
+    names = {s["id"]: site_name(s) for s in all_sites}
+
+    baseline = find_site(all_sites, baseline_ref) if baseline_ref else None
+    selected = select_sites(all_sites, site_patterns, types)
+    if baseline is not None:
+        selected = [baseline] + [s for s in selected if s["id"] != baseline["id"]]
+    if not selected:
+        raise AuditError("no sites selected")
+
+    operations = active_operations(rules)
+    result = AuditResult(
+        controller=getattr(client.controller, "name", ""),
+        release=release,
+        baseline=baseline,
+        sites=selected,
+        rules=rules,
+    )
+
+    baseline_values = {}
+    total = len(selected)
+    for index, site in enumerate(selected, start=1):
+        is_baseline = baseline is not None and site["id"] == baseline["id"]
+        log(f"[{index}/{total}] {site_name(site)}" + (" (baseline)" if is_baseline else ""))
+        observations = {op: fetch_setting(client, op, site["id"]) for op in operations}
+        for rule in rules:
+            extracted = extract(rule, observations[rule.operation], site["id"])
+            if is_baseline:
+                baseline_values[rule.key] = extracted
+            cell = judge(rule, extracted, baseline_values.get(rule.key), is_baseline, site, names)
+            result.cells[(site["id"], rule.key)] = cell
+
+    result.requests_made = client.requests_made
+    result.retried = client.retried
+    return result

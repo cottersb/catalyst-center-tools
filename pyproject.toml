@@ -25,9 +25,13 @@ cct-check-redundancy = "check_redundancy:main"
 cct-power-report = "power_report:main"
 cct-update-buildings = "update_buildings:main"
 cct-get-token = "get_token:main"
+cct-settings-audit = "settings_audit:main"
 
 [tool.setuptools]
 py-modules = [
+    "audit_engine",
+    "audit_report",
+    "audit_rules",
     "auth",
     "catalyst_endpoints",
     "catalyst_shapes",
@@ -41,6 +45,7 @@ py-modules = [
     "menu",
     "power_report",
     "run_commands",
+    "settings_audit",
     "sites",
     "task_status",
     "update_buildings",
