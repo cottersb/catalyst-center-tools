@@ -15,7 +15,10 @@ from test_controller_audit import cli, no_sleep, two_controllers, world  # noqa:
 
 ROOT = Path(__file__).resolve().parent.parent
 
-LIBRARIES = ["audit_report.py", "audit_engine.py", "audit_compare.py", "audit_rules.py"]
+LIBRARIES = [
+    "audit_report.py", "audit_engine.py", "audit_compare.py", "audit_rules.py",
+    "audit_cli.py", "audit_console.py",
+]
 
 
 def run_script(args, env_extra=None, cwd=None):
@@ -71,13 +74,23 @@ def test_library_modules_still_import_silently(script):
 # --- the real entry point always says something ---------------------------------------
 
 
-def test_help_names_both_modes_and_the_entry_point(tmp_path):
+def test_help_names_the_entry_point_and_points_at_the_site_audit(tmp_path):
     result = run_script(["settings_audit.py", "--help"], controllers_file(tmp_path))
     assert result.returncode == 0
     out = result.stdout
-    assert "--baseline-controller" in out and "--per-site" in out
+    assert "--baseline-controller" in out and "--per-site" not in out
     assert "cct-settings-audit" in out and "cct-site-audit" in out
     assert "libraries" in out
+
+
+def test_site_audit_help_is_its_own_command(tmp_path):
+    result = run_script(["site_audit.py", "--help"], controllers_file(tmp_path))
+    assert result.returncode == 0
+    out = result.stdout
+    assert "--baseline SITE" in out and "--type" in out and "--site" in out
+    assert "--baseline-controller" not in out and "--per-site" not in out
+    assert "cct-site-audit" in out and "cct-settings-audit" in out
+    assert "site_audit_TIMESTAMP" in out
 
 
 def test_no_arguments_prints_usage_and_what_is_missing(tmp_path):
@@ -86,7 +99,7 @@ def test_no_arguments_prints_usage_and_what_is_missing(tmp_path):
     assert result.stderr.startswith("usage:")
     assert "Error: --baseline-controller NAME is required" in result.stderr
     assert "Configured controllers: controller_a, controller_b" in result.stderr
-    assert "--per-site" in result.stderr
+    assert "cct-site-audit" in result.stderr
 
 
 def test_partial_controllers_file_gives_a_clear_error_not_a_traceback(tmp_path):
@@ -179,18 +192,17 @@ def test_a_login_failure_is_one_summary_line_not_one_per_setting(cli, capsys):
     assert "controller_c: login failed: login refused" in out
 
 
-def test_per_site_audit_prints_progress_and_summary(cli, tmp_path, capsys, monkeypatch):
+def test_site_audit_prints_progress_and_summary(cli, tmp_path, capsys, monkeypatch):
     add, controllers, _d, _run = cli
     add("controller_a", "3.1.6")
     only = [controllers["controller_a"]]
     import config
+    import site_audit
 
     monkeypatch.setattr(config, "load_controllers", lambda path=None: only)
-    monkeypatch.setattr(settings_audit, "get_token", lambda c: "tok")
+    monkeypatch.setattr(site_audit, "get_token", lambda c: "tok")
     monkeypatch.chdir(tmp_path)
-    code = settings_audit.main(
-        ["--per-site", "--baseline", "Global", "--delay", "0", "-o", "persite"]
-    )
+    code = site_audit.main(["--baseline", "Global", "--delay", "0", "-o", "persite"])
     out = capsys.readouterr().out
     assert code in (0, 2)
     assert "Logging in to controller_a" in out
@@ -198,23 +210,47 @@ def test_per_site_audit_prints_progress_and_summary(cli, tmp_path, capsys, monke
     assert out.splitlines()[-1] == "Report: persite.xlsx"
 
 
-def test_site_main_is_the_per_site_audit(capsys):
-    code = settings_audit.site_main(["--baseline-controller", "controller_a"])
+def test_site_audit_rejects_the_controller_baseline_option(capsys):
+    import site_audit
+
+    code = site_audit.main(["--baseline-controller", "controller_a"])
     err = capsys.readouterr().err
     assert code == 1
-    assert "belongs to the controller comparison" in err
-    assert "cct-site-audit" in err.splitlines()[0]
+    assert err.startswith("usage:")
+    assert "belongs to the controller audit" in err and "cct-settings-audit" in err
 
 
-def test_modes_are_chosen_by_entry_point_and_flag(monkeypatch):
+@pytest.mark.parametrize("argv", [
+    ["--per-site"], ["--per-site", "--baseline", "Global"], ["--baseline", "Global"],
+    ["--site", "Global/x"], ["--type", "building"],
+])
+def test_old_site_flags_on_the_controller_audit_point_at_the_site_audit(capsys, argv):
+    code = settings_audit.main(["--baseline-controller", "controller_a", *argv])
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "belong to the site audit" in err
+    assert "cct-site-audit" in err and "site_audit.py" in err
+
+
+def test_site_audit_import_failure_is_reported_in_one_place(monkeypatch, capsys):
+    import site_audit
+
+    monkeypatch.setattr(site_audit, "_IMPORT_ERROR", Exception("controller_a: missing credentials"))
+    assert site_audit.main(["--baseline", "Global"]) == 1
+    err = capsys.readouterr().err
+    assert "Error: cannot start: controller_a: missing credentials" in err
+
+
+def test_the_two_audits_are_separate_commands(monkeypatch):
+    import site_audit
+
     seen = []
-    monkeypatch.setattr(settings_audit, "_per_site", lambda args: seen.append("site") or 0)
     monkeypatch.setattr(settings_audit, "_compare_controllers", lambda args: seen.append("compare") or 0)
-    settings_audit.site_main(["--baseline", "Global"])
-    settings_audit.main(["--per-site", "--baseline", "Global"])
+    monkeypatch.setattr(site_audit.config, "run_for_controllers", lambda args, fn: seen.append("site") or 0)
     settings_audit.main(["--baseline-controller", "controller_a"])
     settings_audit.main(["--compare-controllers", "--baseline-controller", "controller_a"])
-    assert seen == ["site", "site", "compare", "compare"]
+    site_audit.main(["--baseline", "Global"])
+    assert seen == ["compare", "compare", "site"]
 
 
 def test_output_is_line_buffered_so_progress_is_not_held_back(monkeypatch):
@@ -268,4 +304,6 @@ def test_progress_lines_arrive_before_the_process_exits(tmp_path):
 def test_entry_points_are_declared():
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert 'cct-settings-audit = "settings_audit:main"' in text
-    assert 'cct-site-audit = "settings_audit:site_main"' in text
+    assert 'cct-site-audit = "site_audit:main"' in text
+    for module in ("site_audit", "audit_cli", "audit_console"):
+        assert f'"{module}"' in text

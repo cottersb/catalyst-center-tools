@@ -20,6 +20,7 @@ import audit_rules
 import catalyst_shapes
 import config
 import settings_audit
+import site_audit
 import sites as sites_api
 from audit_engine import (
     ERROR,
@@ -564,8 +565,13 @@ def test_load_config_errors(tmp_path):
         audit_rules.load_config(tmp_path / "missing.json")
 
 
-def test_example_config_is_valid():
-    cfg = audit_rules.load_config("audit.example.json")
+@pytest.mark.parametrize("name,key", [
+    ("audit.example.json", "baseline_controller"),
+    ("site_audit.example.json", "baseline"),
+])
+def test_example_configs_are_valid(name, key):
+    cfg = audit_rules.load_config(name)
+    assert key in cfg
     rules = audit_rules.apply_overrides(cfg["rules"])
     assert {r.key: r.mode for r in rules}["location_server"] == "presence"
 
@@ -714,9 +720,9 @@ def cli(monkeypatch, make_fleet, tmp_path):
         fleet, controller = standard_fleet(make_fleet, release)
         selected = controllers or [controller]
         monkeypatch.setattr(config, "select_controllers", lambda **kw: selected)
-        monkeypatch.setattr(settings_audit, "get_token", tokens or (lambda c: "tok"))
+        monkeypatch.setattr(site_audit, "get_token", tokens or (lambda c: "tok"))
         monkeypatch.chdir(tmp_path)
-        return fleet, settings_audit.main(["--per-site"] + list(argv))
+        return fleet, site_audit.main(list(argv))
     return run
 
 
@@ -817,8 +823,13 @@ def test_cli_list_settings(capsys):
     assert "telemetry.wired_data_collection" in out and "match" in out
 
 
+def test_site_audit_list_settings(capsys):
+    assert site_audit.main(["--list-settings"]) == 0
+    assert "ntp.servers" in capsys.readouterr().out
+
+
 def test_entry_point_is_declared():
     text = open("pyproject.toml", encoding="utf-8").read()
     assert 'cct-settings-audit = "settings_audit:main"' in text
-    for module in ("audit_compare", "audit_engine", "audit_report", "audit_rules", "settings_audit"):
+    for module in ("audit_compare", "audit_engine", "audit_report", "audit_rules", "settings_audit", "site_audit"):
         assert f'"{module}"' in text

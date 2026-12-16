@@ -209,3 +209,62 @@ def inherited_from(section, site_id=None):
     if source_id and source_id == site_id:
         return None
     return (source_id or "", source_name or "")
+
+
+# --- Template Programmer bodies -----------------------------------------------
+
+def is_secret_name(name):
+    """True when a variable or field name looks like it holds a secret."""
+    return _is_secret_key(name)
+
+
+def listing(body):
+    """
+    Records of a list reply. The template-programmer reads answer with a bare
+    list on v1 and may wrap the list in 'response' on v2; a single record
+    (the v2 description shows one object) counts as a list of one.
+    """
+    data = unwrap(body)
+    if isinstance(data, dict):
+        for key in ("items", "templates"):
+            if isinstance(data.get(key), list) and not data.get("id"):
+                data = data[key]
+                break
+    if isinstance(data, dict):
+        data = [data] if data else []
+    if not isinstance(data, list):
+        return []
+    return [item for item in data if isinstance(item, dict)]
+
+
+def normalize_project(item):
+    """Project record reduced to id and name."""
+    return {"id": str(item.get("id") or ""), "name": str(item.get("name") or "")}
+
+
+def normalize_template_summary(item):
+    """
+    Template list record in one shape: id, name, project, composite and the
+    committed state.
+
+    v1 names the id 'templateId'; v2 names it 'id'. 'committed' is None when the
+    record carries no version list (v2 only returns it on request), else whether
+    at least one committed version exists.
+    """
+    template_id = item.get("id") or item.get("templateId") or ""
+    versions = item.get("versionsInfo")
+    committed = None if versions is None else bool(versions)
+    return {
+        "id": str(template_id),
+        "name": str(item.get("name") or ""),
+        "projectName": str(item.get("projectName") or ""),
+        "projectId": str(item.get("projectId") or ""),
+        "composite": bool(item.get("composite")),
+        "committed": committed,
+    }
+
+
+def template_detail(body):
+    """The template object of a details reply, or None."""
+    data = unwrap(body)
+    return data if isinstance(data, dict) and data else None

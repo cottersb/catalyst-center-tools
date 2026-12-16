@@ -1,15 +1,15 @@
 {
-  "baseline": "Global/Area/site_a",
-  "sites": ["Global/Area/*"],
-  "types": ["area", "building"],
+  "baseline_controller": "ABCD",
   "rules": {
     "banner": "ignore",
     "ntp.servers": "presence",
     "telemetry.wireless": {"mode": "match", "expected": true},
     "location_server": "presence"
   },
+  "template_projects": ["Example Project"],
+  "template_naming": {"site_code_in_name": "forbid"},
   "controllers": {
-    "site_b": {"baseline": "Global/Area/site_b"}
+    "EFGH": {"template_projects": ["Example Project Legacy"]}
   },
   "delay": 0.1,
   "retries": 3

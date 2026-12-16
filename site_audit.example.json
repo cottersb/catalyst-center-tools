@@ -1,0 +1,16 @@
+{
+  "baseline": "Global/Area/site_a",
+  "sites": ["Global/Area/*"],
+  "types": ["area", "building"],
+  "rules": {
+    "banner": "ignore",
+    "ntp.servers": "presence",
+    "telemetry.wireless": {"mode": "match", "expected": true},
+    "location_server": "presence"
+  },
+  "controllers": {
+    "controller_b": {"baseline": "Global/Area/site_b"}
+  },
+  "delay": 0.1,
+  "retries": 3
+}

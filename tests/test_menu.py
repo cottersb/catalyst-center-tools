@@ -49,17 +49,18 @@ def recording_runner():
     return calls, _run
 
 
-def write_controllers(path, names):
+def write_controllers(path, names, project=None):
     blocks = []
     for index, name in enumerate(names, start=1):
-        blocks.append(
-            "\n".join([
-                f"NAME={name}",
-                f"CATALYST_IP=10.0.0.{index}",
-                "CATALYST_USERNAME=admin",
-                "CATALYST_PASSWORD=change-me",
-            ])
-        )
+        lines = [
+            f"NAME={name}",
+            f"CATALYST_IP=10.0.0.{index}",
+            "CATALYST_USERNAME=admin",
+            "CATALYST_PASSWORD=change-me",
+        ]
+        if project:
+            lines.append(f"TEMPLATE_PROJECT={project}")
+        blocks.append("\n".join(lines))
     path.write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
 
 
@@ -335,6 +336,12 @@ def audit_args(argv):
     return settings_audit.build_parser().parse_args(argv)
 
 
+def site_args(argv):
+    import site_audit
+
+    return site_audit.build_parser().parse_args(argv)
+
+
 def three_locations(monkeypatch, tmp_path):
     path = tmp_path / "controllers.env"
     write_controllers(path, ["controller_a", "controller_b", "controller_c"])
@@ -346,21 +353,21 @@ COMPARE, SITES_AUDIT = "7", "8"
 
 def test_audit_tools_are_listed_after_the_existing_ones():
     titles = [tool["title"] for tool in menu.TOOLS]
-    assert titles[6:] == ["Controller comparison", "Site settings audit"]
+    assert titles[6:] == ["Controller audit", "Site audit"]
     assert titles[:6][-1] == "Get token"
 
 
 def test_controller_comparison_run_asks_for_the_baseline(monkeypatch, tmp_path):
     three_locations(monkeypatch, tmp_path)
     calls, runner = recording_runner()
-    code, output, feed = run_menu([COMPARE, "1", "2", "", QUIT], runner)
+    code, output, feed = run_menu([COMPARE, "1", "2", "", "", QUIT], runner)
     assert code == 0
     assert calls == [("settings_audit", ["--baseline-controller", "controller_b", "--all"])]
     text = "\n".join(output)
     assert "Baseline controller (the reference)" in text
     assert "python settings_audit.py --baseline-controller controller_b --all" in text
     args = audit_args(calls[0][1])
-    assert args.baseline_controller == "controller_b" and args.all and not args.per_site
+    assert args.baseline_controller == "controller_b" and args.all and not args.templates
     assert feed.remaining == []
 
 
@@ -369,7 +376,7 @@ def test_controller_comparison_advanced_options(monkeypatch, tmp_path):
     cfg = tmp_path / "audit.json"
     cfg.write_text("{}")
     calls, runner = recording_runner()
-    lines = [COMPARE, "3", "1", "2", "2", str(cfg), "audit_out", "", "", QUIT]
+    lines = [COMPARE, "3", "1", "2", "2", str(cfg), "", "audit_out", "", "", QUIT]
     code, output, feed = run_menu(lines, runner)
     assert code == 0
     assert calls == [(
@@ -386,7 +393,7 @@ def test_controller_comparison_advanced_options(monkeypatch, tmp_path):
 def test_controller_comparison_advanced_all_others(monkeypatch, tmp_path):
     three_locations(monkeypatch, tmp_path)
     calls, runner = recording_runner()
-    run_menu([COMPARE, "3", "3", "1", "", "", "", "", QUIT], runner)
+    run_menu([COMPARE, "3", "3", "1", "", "", "", "", "", QUIT], runner)
     assert calls == [("settings_audit", ["--baseline-controller", "controller_c", "--all"])]
 
 
@@ -404,9 +411,9 @@ def test_site_audit_run_asks_for_the_baseline_site():
     code, output, feed = run_menu([SITES_AUDIT, "1", "", "Global/site_a", "", QUIT], runner)
     assert code == 0
     assert "A value is required." in output
-    assert calls == [("settings_audit", ["--per-site", "--baseline", "Global/site_a"])]
-    args = audit_args(calls[0][1])
-    assert args.per_site and args.baseline == "Global/site_a"
+    assert calls == [("site_audit", ["--baseline", "Global/site_a"])]
+    args = site_args(calls[0][1])
+    assert args.baseline == "Global/site_a"
     assert feed.remaining == []
 
 
@@ -416,11 +423,11 @@ def test_site_audit_advanced_options():
     code, output, feed = run_menu(lines, runner)
     assert code == 0
     assert calls == [(
-        "settings_audit",
-        ["--per-site", "--baseline", "Global/site_a", "--site", "Global/Area/*",
+        "site_audit",
+        ["--baseline", "Global/site_a", "--site", "Global/Area/*",
          "--type", "area", "--type", "building", "-o", "out1"],
     )]
-    args = audit_args(calls[0][1])
+    args = site_args(calls[0][1])
     assert args.site == ["Global/Area/*"] and args.types == ["area", "building"]
     assert feed.remaining == []
 
@@ -431,14 +438,14 @@ def test_site_audit_advanced_with_a_config_file_can_leave_the_baseline_blank(tmp
     calls, runner = recording_runner()
     lines = [SITES_AUDIT, "3", str(cfg), "", "", "", "", "", "", QUIT]
     run_menu(lines, runner)
-    assert calls == [("settings_audit", ["--per-site", "--config", str(cfg)])]
+    assert calls == [("site_audit", ["--config", str(cfg)])]
 
 
 def test_site_audit_with_several_locations_offers_all_or_a_choice(monkeypatch, tmp_path):
     three_locations(monkeypatch, tmp_path)
     calls, runner = recording_runner()
     run_menu([SITES_AUDIT, "1", "Global/site_a", "1", "", QUIT], runner)
-    assert calls == [("settings_audit", ["--per-site", "--baseline", "Global/site_a", "--all"])]
+    assert calls == [("site_audit", ["--baseline", "Global/site_a", "--all"])]
 
 
 @pytest.mark.parametrize("tool", [COMPARE, SITES_AUDIT])
@@ -449,3 +456,97 @@ def test_audit_view_options_do_not_run(tool):
     text = "\n".join(output)
     assert "Read-only" in text and "output — base file name" in text
     assert feed.remaining == []
+
+
+# --- templates, an option of the controller audit ----------------------------------------
+
+
+def test_controller_audit_run_leaves_templates_off_by_default(monkeypatch, tmp_path):
+    three_locations(monkeypatch, tmp_path)
+    calls, runner = recording_runner()
+    run_menu([COMPARE, "1", "1", "", "", QUIT], runner)
+    assert calls == [("settings_audit", ["--baseline-controller", "controller_a", "--all"])]
+
+
+def test_controller_audit_run_can_add_templates_and_asks_for_a_project(monkeypatch, tmp_path):
+    three_locations(monkeypatch, tmp_path)
+    calls, runner = recording_runner()
+    lines = [COMPARE, "1", "2", "y", "Example Project", "", "", QUIT]
+    code, output, feed = run_menu(lines, runner)
+    assert code == 0
+    assert calls == [(
+        "settings_audit",
+        ["--baseline-controller", "controller_b", "--all", "--templates", "--project", "Example Project"],
+    )]
+    text = "\n".join(output)
+    assert "No TEMPLATE_PROJECT in controllers.env for: controller_a, controller_b, controller_c." in text
+    assert "python settings_audit.py --baseline-controller controller_b --all --templates" in text
+    args = audit_args(calls[0][1])
+    assert args.templates and args.projects == ["Example Project"] and not args.templates_only
+    assert feed.remaining == []
+
+
+def test_controller_audit_templates_use_the_projects_in_controllers_env(monkeypatch, tmp_path):
+    path = tmp_path / "controllers.env"
+    write_controllers(path, ["controller_a", "controller_b"], project="Example Project")
+    use_locations(monkeypatch, path)
+    calls, runner = recording_runner()
+    code, output, feed = run_menu([COMPARE, "1", "1", "y", "", "", "", QUIT], runner)
+    assert calls == [("settings_audit", ["--baseline-controller", "controller_a", "--all", "--templates"])]
+    assert not any("No TEMPLATE_PROJECT" in line for line in output)
+    assert feed.remaining == []
+
+
+def test_controller_audit_templates_ask_again_until_a_project_is_given(monkeypatch, tmp_path):
+    three_locations(monkeypatch, tmp_path)
+    calls, runner = recording_runner()
+    lines = [COMPARE, "1", "1", "y", "", "Project_A", "Project_B", "", "", QUIT]
+    code, output, feed = run_menu(lines, runner)
+    assert "A project name is required." in output
+    assert calls == [(
+        "settings_audit",
+        ["--baseline-controller", "controller_a", "--all", "--templates",
+         "--project", "Project_A", "--project", "Project_B"],
+    )]
+    assert feed.remaining == []
+
+
+def test_controller_audit_advanced_templates(monkeypatch, tmp_path):
+    three_locations(monkeypatch, tmp_path)
+    cfg = tmp_path / "audit.json"
+    cfg.write_text("{}")
+    calls, runner = recording_runner()
+    lines = [COMPARE, "3", "1", "2", "2", str(cfg), "y", "", "P1", "P2", "", "15", "out", "", "", QUIT]
+    code, output, feed = run_menu(lines, runner)
+    assert calls == [(
+        "settings_audit",
+        ["--baseline-controller", "controller_a", "--controller", "controller_c", "--config", str(cfg),
+         "--templates", "--project", "P1", "--project", "P2", "--max-diff-lines", "15", "-o", "out"],
+    )]
+    args = audit_args(calls[0][1])
+    assert args.templates and not args.templates_only and args.max_diff_lines == 15
+    assert args.controller == ["controller_c"] and args.projects == ["P1", "P2"]
+    assert feed.remaining == []
+
+
+def test_controller_audit_advanced_can_skip_the_settings(monkeypatch, tmp_path):
+    path = tmp_path / "controllers.env"
+    write_controllers(path, ["controller_a", "controller_b"], project="Example Project")
+    use_locations(monkeypatch, path)
+    calls, runner = recording_runner()
+    lines = [COMPARE, "3", "1", "1", "", "y", "y", "", "", "", "", "", QUIT]
+    run_menu(lines, runner)
+    assert calls == [("settings_audit", ["--baseline-controller", "controller_a", "--all", "--templates-only"])]
+    assert audit_args(calls[0][1]).templates_only
+
+
+def test_controller_audit_advanced_config_file_can_leave_the_project_blank(monkeypatch, tmp_path):
+    three_locations(monkeypatch, tmp_path)
+    cfg = tmp_path / "audit.json"
+    cfg.write_text("{}")
+    calls, runner = recording_runner()
+    run_menu([COMPARE, "3", "1", "1", str(cfg), "y", "", "", "", "", "", "", QUIT], runner)
+    assert calls == [(
+        "settings_audit",
+        ["--baseline-controller", "controller_a", "--all", "--config", str(cfg), "--templates"],
+    )]

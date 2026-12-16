@@ -26,13 +26,19 @@ cct-power-report = "power_report:main"
 cct-update-buildings = "update_buildings:main"
 cct-get-token = "get_token:main"
 cct-settings-audit = "settings_audit:main"
-cct-site-audit = "settings_audit:site_main"
+cct-site-audit = "site_audit:main"
 
 [tool.setuptools]
 py-modules = [
+    "audit_cli",
     "audit_compare",
+    "audit_console",
     "audit_engine",
     "audit_report",
+    "audit_template_content",
+    "audit_template_engine",
+    "audit_template_report",
+    "audit_template_rules",
     "audit_rules",
     "auth",
     "catalyst_endpoints",
@@ -48,6 +54,7 @@ py-modules = [
     "power_report",
     "run_commands",
     "settings_audit",
+    "site_audit",
     "sites",
     "task_status",
     "update_buildings",

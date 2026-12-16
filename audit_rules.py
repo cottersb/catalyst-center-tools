@@ -133,8 +133,9 @@ def library_notice(filename):
         f"{filename} is a library module and does nothing when run directly.\n"
         "Run the audit with:\n"
         "  cct-settings-audit --baseline-controller NAME --all     (compare controllers)\n"
-        "  cct-site-audit --baseline SITE                          (compare sites)\n"
-        "or, from a checkout, python settings_audit.py --help"
+        "  cct-settings-audit --templates ...                      (also compare CLI templates)\n"
+        "  cct-site-audit --baseline SITE                          (audit the sites of one controller)\n"
+        "or, from a checkout, python settings_audit.py --help / python site_audit.py --help"
     )
 
 
@@ -213,7 +214,8 @@ def load_config(path):
         raise RulesError(f"config {path} is not valid JSON: {exc}") from None
     if not isinstance(data, dict):
         raise RulesError(f"config {path} must be a JSON object")
-    allowed = {"baseline", "baseline_controller", "sites", "types", "rules", "controllers", "delay", "retries"}
+    allowed = {"baseline", "baseline_controller", "sites", "types", "rules", "controllers", "delay", "retries",
+               "template_projects", "template_naming"}
     extra = sorted(set(data) - allowed)
     if extra:
         raise RulesError(f"config has unknown key(s): {', '.join(extra)}")
