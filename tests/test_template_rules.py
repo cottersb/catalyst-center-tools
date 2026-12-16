@@ -321,5 +321,5 @@ def test_field_missing_on_the_same_release_is_a_difference():
 def test_example_config_template_keys_are_valid():
     cfg = audit_rules.load_config("audit.example.json")
     assert cfg["template_projects"] == ["Example Project"]
-    rules = rules.apply_naming_overrides(cfg["template_naming"])
-    assert {r.key: r.mode for r in rules} == {"site_code_in_name": "forbid"}
+    naming = rules.apply_naming_overrides(cfg["template_naming"])
+    assert {r.key: r.mode for r in naming} == {"site_code_in_name": "forbid"}
