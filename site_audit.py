@@ -17,9 +17,8 @@ adjustable with --config:
 
 Writes an Excel report and prints progress and a summary.
 
-Exit status: 0 the audit completed (findings are results, not failures), 1 it
-could not run or nothing could be read. With --fail-on-findings (--strict) a
-completed run that reports findings or errors exits 2 instead, for automation.
+Exit status: 0 the audit completed and wrote its report (findings are results,
+never a reason for a non-zero status), 1 it could not run or produce a report.
 
 Examples:
   python site_audit.py --baseline "Global/Area/site_a" --type building
@@ -139,7 +138,7 @@ def resolve_options(args, cfg, controller):
     }
 
 
-def print_summary(result, report_path, limit=25, strict=False):
+def print_summary(result, report_path, limit=25):
     baseline = audit_engine.site_name(result.baseline) if result.baseline else "(none)"
     say()
     say(f"Release {result.release}; baseline {baseline}")
@@ -152,10 +151,8 @@ def print_summary(result, report_path, limit=25, strict=False):
         say(line)
     if report_path:
         say(f"Report: {report_path}")
-    status = audit_console.run_status([result], strict)
-    say(audit_console.exit_line(
-        status, findings=result.finding_count, errors=result.error_count, strict=strict,
-    ))
+    status = audit_console.run_status([result])
+    say(audit_console.exit_line(status, findings=result.finding_count, errors=result.error_count))
     return status
 
 
@@ -199,7 +196,7 @@ def _run_one(args, controller, multiple):
     if not audit_report.write_workbook(result, path):
         print(f"Error: {MISSING_MESSAGE}", file=sys.stderr)
         return 1
-    return print_summary(result, path, strict=args.fail_on_findings)
+    return print_summary(result, path)
 
 
 def main(argv=None, *, prog=None):

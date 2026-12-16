@@ -30,8 +30,7 @@ Examples
   python check_cdp_isis.py --no-retry
 
 Exit status: 0 the check completed (gaps are results, not failures), 1 it could
-not run. With --fail-on-findings (--strict) a run that finds gaps exits 2
-instead, for automation.
+not run.
 """
 
 from __future__ import annotations
@@ -603,7 +602,6 @@ def build_parser():
             f"(default: {DEFAULT_MARKERS_TEXT})"
         ),
     )
-    audit_console.add_strict_argument(p)
     add_runner_arguments(p)
     config.add_controller_arguments(p)
     return p
@@ -674,11 +672,8 @@ def _run_one(args, controller, multiple):
             print(f"\nFull list: {gaps_path}")
 
         print(f"\nDevice summary: {summary_path}")
-        status = audit_console.findings_status(bool(gaps), args.fail_on_findings)
-        print(audit_console.exit_line(
-            status, "the gap list above", findings=len(gaps), strict=args.fail_on_findings,
-        ))
-        return status
+        print(audit_console.exit_line(0, "the gap list above", findings=len(gaps)))
+        return 0
 
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)

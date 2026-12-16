@@ -118,9 +118,47 @@ def _retry_after(response):
     return value if value > 0 else None
 
 
+class Sessions:
+    """
+    One login per controller for a whole run.
+
+    Wraps a login function (controller -> token). Calling it logs in the first
+    time and returns the same token afterwards, so the settings audit and the
+    template audit of one run share a session. A failed login is remembered and
+    raised again without another attempt. refresh() logs in again and replaces
+    the shared token; clients use it when a request is answered with a 401.
+    """
+
+    def __init__(self, login):
+        self._login = login
+        self._tokens = {}
+        self._errors = {}
+
+    def __call__(self, controller):
+        name = controller.name
+        if name in self._errors:
+            raise self._errors[name]
+        if name not in self._tokens:
+            try:
+                self._tokens[name] = self._login(controller)
+            except Exception as exc:
+                self._errors[name] = exc
+                raise
+        return self._tokens[name]
+
+    def refresh(self, controller):
+        token = self._login(controller)
+        self._tokens[controller.name] = token
+        self._errors.pop(controller.name, None)
+        return token
+
+
 def open_client(controller, entry, *, login, delay, retries, timeout, log):
     """
     Log in to a controller and build its paced audit client.
+
+    `login` is a plain login function or a Sessions; with Sessions the token is
+    shared with every other client of the run, and a 401 refreshes it for all.
 
     Returns (client, ApiVersion). A failed login is recorded on entry.note and
     returns (None, None). Sets entry.release.
@@ -132,12 +170,13 @@ def open_client(controller, entry, *, login, delay, retries, timeout, log):
         entry.note = f"login failed: {str(exc)[:160]}"
         log(f"  {controller.name}: {entry.note}")
         return None, None
+    relogin = getattr(login, "refresh", login)
     version = controller.version
     entry.release = f"{version.text} ({version.source})"
     log(f"  {controller.name}: release {entry.release}")
     client = AuditClient(
         controller, token, delay=delay, retries=retries, timeout=timeout,
-        refresh=lambda: login(controller),
+        refresh=lambda: relogin(controller),
     )
     return client, version
 
@@ -442,7 +481,7 @@ class AuditResult:
 
     @property
     def has_findings(self):
-        """Anything that fails a check or could not be read (what --fail-on-findings acts on)."""
+        """Anything that fails a check or could not be read."""
         return bool(self.problems())
 
     @property

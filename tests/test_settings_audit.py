@@ -563,24 +563,6 @@ def test_cli_exit_status_and_report(cli, tmp_path, capsys, release):
     assert (tmp_path / "report.xlsx").is_file()
 
 
-@pytest.mark.parametrize("flag", ["--fail-on-findings", "--strict"])
-def test_cli_strict_exits_two_when_findings_are_reported(cli, flag, capsys):
-    fleet, code = cli("3.1.6", ["--baseline", "Global/site_a", "--delay", "0", "-o", "report", flag])
-    assert code == 2
-    assert capsys.readouterr().out.splitlines()[-1] == (
-        "Exit status 2: findings reported (see the Failures sheet of the report)"
-    )
-
-
-def test_cli_strict_clean_run_exits_zero(cli, capsys):
-    fleet, code = cli(
-        "3.1.6",
-        ["--baseline", "Global/site_a", "--site", "Global/site_a/*", "--delay", "0", "-o", "ok", "--strict"],
-    )
-    assert code == 0
-    assert capsys.readouterr().out.splitlines()[-1] == "Exit status 0: no findings"
-
-
 def test_cli_clean_run_exits_zero(cli, make_fleet, tmp_path, capsys):
     fleet, code = cli(
         "3.1.6",
@@ -712,3 +694,35 @@ def test_open_client_sets_the_release_and_wires_the_refresh():
     assert version.text == "3.1.6"
     assert client.token == "first"
     assert client.refresh() == "second"
+
+
+# --- shared logins --------------------------------------------------------------------
+
+
+def test_sessions_log_in_once_and_remember_failures():
+    from audit_engine import Sessions
+
+    class C:
+        name = "lab"
+
+    calls = []
+
+    def login(controller):
+        calls.append(controller.name)
+        return f"token-{len(calls)}"
+
+    sessions = Sessions(login)
+    assert sessions(C) == sessions(C) == "token-1"
+    assert sessions.refresh(C) == "token-2"
+    assert sessions(C) == "token-2"
+    assert calls == ["lab", "lab"]
+
+    def broken(controller):
+        calls.append("broken")
+        raise Exception("refused")
+
+    failing = Sessions(broken)
+    for _ in range(2):
+        with pytest.raises(Exception, match="refused"):
+            failing(C)
+    assert calls.count("broken") == 1

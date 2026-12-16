@@ -325,26 +325,23 @@ class _Part:
         self.unusable = unusable
 
 
-def test_findings_exit_zero_unless_strict_and_nothing_readable_is_one():
-    reported = [_Part(has_findings=True)]
-    assert audit_console.run_status(reported) == 0
-    assert audit_console.run_status(reported, strict=True) == 2
-    assert audit_console.run_status([_Part(), _Part()], strict=True) == 0
+def test_findings_never_change_the_status_and_nothing_readable_is_one():
+    assert audit_console.run_status([_Part(has_findings=True)]) == 0
+    assert audit_console.run_status([_Part(), _Part()]) == 0
     broken = [_Part(has_findings=True), _Part(has_findings=True, unusable=True)]
     assert audit_console.run_status(broken) == 1
-    assert audit_console.run_status(broken, strict=True) == 1
-    assert audit_console.findings_status(True) == 0
-    assert audit_console.findings_status(True, strict=True) == 2
-    assert audit_console.findings_status(False, strict=True) == 0
 
 
-def test_the_help_of_every_tool_with_a_findings_status_documents_the_flag():
+def test_no_tool_offers_an_option_that_turns_findings_into_a_status():
     import check_cdp_isis
     import check_redundancy
     import site_audit
 
-    for build in (check_cdp_isis.build_parser, check_redundancy.build_parser,
-                  settings_audit.build_parser, site_audit.build_parser):
-        parser = build()
+    for parser in (check_cdp_isis.build_parser(), check_redundancy.build_parser(),
+                   settings_audit.build_parser(), site_audit.build_parser()):
         text = parser.format_help()
-        assert "--fail-on-findings" in text and "--strict" in text
+        assert "--fail-on-findings" not in text and "--strict" not in text
+        with pytest.raises(SystemExit):
+            parser.parse_args(["--fail-on-findings"])
+
+

@@ -6,7 +6,7 @@ import pytest
 from openpyxl import load_workbook
 
 import settings_audit
-from audit_helpers import PROJECT, TOKEN, Deployment, FederationWorld
+from audit_helpers import PROJECT, TOKEN, Deployment, FederationWorld, Reply
 
 pytestmark = pytest.mark.usefixtures("no_sleep")
 
@@ -250,18 +250,16 @@ def test_templates_run_with_the_settings_in_one_run_and_one_workbook(fleet, caps
     assert "Naming-standard findings" in labels and "Template version compared" in labels
 
 
-def test_findings_in_either_part_exit_zero_by_default_and_two_when_strict(fleet, capsys):
+def test_findings_in_either_part_exit_zero(fleet, capsys):
     a, b = two_matching(fleet)
     b.add("EFGH-Extra")
     assert combined(fleet) == 0
     assert "Naming 1" in capsys.readouterr().out
-    assert combined(fleet, "--fail-on-findings") == 2
     only = ["--templates-only", "--baseline-controller", "ABCD", "--all", "-o", fleet.out("only")]
     assert settings_audit.main(only) == 0
-    assert settings_audit.main([*only, "--strict"]) == 2
 
 
-def test_a_settings_finding_alone_is_reported_and_exits_two_only_when_strict(fleet, capsys):
+def test_a_settings_finding_alone_is_reported_and_exits_zero(fleet, capsys):
     two_matching(fleet)
     fleet.deployments["EFGH"] = Deployment("3.1.6", "gid-EFGH", wired=False)
     code = combined(fleet)
@@ -270,10 +268,6 @@ def test_a_settings_finding_alone_is_reported_and_exits_two_only_when_strict(fle
     assert out.splitlines()[-1] == (
         "Audit complete: 1 finding reported (see the Failures and Template failures sheets "
         "of the report). Exit status 0."
-    )
-    assert combined(fleet, "--fail-on-findings") == 2
-    assert capsys.readouterr().out.splitlines()[-1] == (
-        "Exit status 2: findings reported (see the Failures and Template failures sheets of the report)"
     )
     assert "Naming 0  Missing 0  Extra 0  Content 0  Errors 0" in out
 
@@ -308,3 +302,83 @@ def test_the_token_stays_out_of_the_combined_report(fleet, capsys):
     assert TOKEN not in captured.out + captured.err
     book = load_workbook(fleet.tmp_path / "report.xlsx")
     assert TOKEN not in json.dumps([[[c.value for c in row] for row in book[n].iter_rows()] for n in book.sheetnames])
+
+
+# --- one login per controller and run -----------------------------------------------------
+
+
+def counting_login(fleet, monkeypatch, fail=()):
+    logins = []
+
+    def login(controller):
+        logins.append(controller.name)
+        if controller.name in fail:
+            raise Exception("Failed to obtain token: refused")
+        return TOKEN
+
+    monkeypatch.setattr(settings_audit, "get_token", login)
+    return logins
+
+
+def test_settings_and_templates_share_one_login_per_controller(fleet, monkeypatch, capsys):
+    a, b = two_matching(fleet)
+    logins = counting_login(fleet, monkeypatch)
+    assert combined(fleet) == 0
+    assert sorted(logins) == ["ABCD", "EFGH"]
+    assert any("/template-programmer/" in path for path, _ in a.calls)
+    assert fleet.deployments["ABCD"].calls and fleet.deployments["EFGH"].calls
+    out = capsys.readouterr().out
+    assert "Comparing 1 controller(s) with baseline ABCD" in out
+    assert "CLI templates: baseline controller ABCD" in out
+
+
+def test_each_part_alone_logs_in_once_per_controller(fleet, monkeypatch):
+    two_matching(fleet)
+    logins = counting_login(fleet, monkeypatch)
+    assert settings_audit.main(
+        ["--baseline-controller", "ABCD", "--all", "--delay", "0", "-o", fleet.out()]
+    ) == 0
+    assert sorted(logins) == ["ABCD", "EFGH"]
+    logins.clear()
+    assert settings_audit.main(
+        ["--templates-only", "--baseline-controller", "ABCD", "--all", "-o", fleet.out("only")]
+    ) == 0
+    assert sorted(logins) == ["ABCD", "EFGH"]
+
+
+def test_a_failed_login_is_not_retried_by_the_second_part(fleet, monkeypatch, capsys):
+    two_matching(fleet)
+    fleet.add("IJKL").add("Access")
+    logins = counting_login(fleet, monkeypatch, fail=("IJKL",))
+    assert combined(fleet) == 0
+    assert sorted(logins) == ["ABCD", "EFGH", "IJKL"]
+    assert capsys.readouterr().out.count("IJKL: login failed: Failed to obtain token: refused") >= 2
+
+
+def test_a_401_refreshes_the_shared_token_for_both_parts(fleet, monkeypatch):
+    import requests
+
+    two_matching(fleet)
+    issued = []
+
+    def login(controller):
+        issued.append(controller.name)
+        return f"stale-{controller.name}" if issued.count(controller.name) == 1 else f"fresh-{controller.name}"
+
+    monkeypatch.setattr(settings_audit, "get_token", login)
+    seen = []
+    route = requests.get
+
+    def expiring(url, headers=None, **kwargs):
+        token = headers["X-Auth-Token"]
+        if "/template-programmer/" in url:
+            seen.append(token)
+            if token.startswith("stale-"):
+                return Reply({}, 401)
+        return route(url, headers=headers, **kwargs)
+
+    monkeypatch.setattr(requests, "get", expiring)
+    assert combined(fleet) == 0
+    assert sorted(issued) == ["ABCD", "ABCD", "EFGH", "EFGH"]
+    assert seen.count("stale-ABCD") == 1 and seen.count("stale-EFGH") == 1
+    assert all(t.startswith("fresh-") for t in seen if not t.startswith("stale-"))

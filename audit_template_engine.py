@@ -22,7 +22,7 @@ the pacing, retry and re-login of audit_engine.AuditClient.
 Findings of a result: anything that is a FAIL or ERROR finding (naming,
 missing, extra, differing content, unreadable data). LOW findings (differing
 default values) are reported but are not findings. A run exits 0 whatever it
-finds, 2 with --fail-on-findings, and 1 when no controller could be read.
+finds, and 1 when no controller could be read.
 """
 
 from dataclasses import dataclass, field

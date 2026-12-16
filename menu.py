@@ -363,7 +363,6 @@ def form_commands(ui):
 def form_cdp(ui):
     controllers = require_controllers(ui)
     args = marker_args(ui, CDP_MARKERS)
-    args.extend(strict_args(ui))
     args.extend(
         common_run_args(ui, "cdp_isis_gaps_TIMESTAMP", controllers, allow_all=True)
     )
@@ -376,7 +375,6 @@ def form_redundancy(ui):
     uplinks = ui.number("Minimum uplinks", 2, kind=int, low=1)
     if _changed(uplinks, 2):
         args.extend(["--min-uplinks", str(uplinks)])
-    args.extend(strict_args(ui))
     args.extend(
         common_run_args(ui, "redundancy_TIMESTAMP", controllers, allow_all=True)
     )
@@ -484,13 +482,6 @@ def audit_list_args(ui, *, naming_rules=False):
     return args
 
 
-def strict_args(ui):
-    """--fail-on-findings: off by default, a completed run exits 0 even with findings."""
-    if ui.confirm("Exit with status 2 when findings are reported (for automation)?"):
-        return ["--fail-on-findings"]
-    return []
-
-
 def audit_pacing_args(ui):
     """--delay, --retries and --timeout; left at their defaults the config file's values apply."""
     args = []
@@ -546,7 +537,6 @@ def form_compare_controllers(ui):
             args.extend(["--max-diff-lines", str(lines)])
 
     args.extend(audit_pacing_args(ui))
-    args.extend(strict_args(ui))
     output = ui.optional("Output base name", "controller_audit_TIMESTAMP")
     if output:
         args.extend(["-o", output])
@@ -615,7 +605,6 @@ def form_site_audit(ui):
             args.extend(["--type", kind])
 
     args.extend(audit_pacing_args(ui))
-    args.extend(strict_args(ui))
     output = ui.optional("Output base name", "site_audit_TIMESTAMP")
     if output:
         args.extend(["-o", output])
@@ -653,7 +642,6 @@ TOOLS = (
         "view": (
             "Flag in-scope CDP peers that have no matching ISIS neighbor.",
             "markers — hostname role markers to include (default: built-in set). Extra markers are a text line.",
-            "fail on findings — Advanced can make a run that finds gaps exit 2 (--fail-on-findings, for automation). By default findings are results and the run exits 0.",
             "output — base file name (default: cdp_isis_gaps_TIMESTAMP).",
             "batch size — devices per command-runner batch (default: 20).",
             "timeout — seconds to wait for each task (default: 180).",
@@ -674,7 +662,6 @@ TOOLS = (
             "Check role-aware uplink counts from CDP.",
             "markers — hostname role markers to audit (default: built-in set). Extra markers are a text line.",
             "minimum uplinks — qualifying uplink peers required (default: 2).",
-            "fail on findings — Advanced can make a run that finds devices below the minimum exit 2 (--fail-on-findings, for automation). By default findings are results and the run exits 0.",
             "output — base file name (default: redundancy_TIMESTAMP).",
             "batch size — devices per command-runner batch (default: 20).",
             "timeout — seconds to wait for each task (default: 180).",
@@ -747,7 +734,6 @@ TOOLS = (
             "CLI templates (optional) — also compares the templates of one Template Programmer project with the baseline controller: names containing the site code (the controller's 4-letter NAME), templates missing or extra, and content differences (latest committed version, site code and IP addresses ignored; see template_ignore in the config file). Asks for the project name(s); a blank answer uses TEMPLATE_PROJECT from controllers.env. Advanced can skip the settings checks and set the diff length.",
             "pacing — seconds between requests, retries and timeout per request (Advanced).",
             "list only — Advanced can print the settings checked, or the template naming rules, without contacting a controller.",
-            "fail on findings — Advanced can make a run that reports findings exit 2 (--fail-on-findings, for automation). By default findings are results and the run exits 0.",
             "output — base file name (default: controller_audit_TIMESTAMP).",
         ),
         "run": run_compare_controllers,
@@ -766,7 +752,6 @@ TOOLS = (
             "site types — area, building, floor (default: all).",
             "pacing — seconds between requests, retries and timeout per request (Advanced).",
             "list only — Advanced can print the settings checked without contacting a controller.",
-            "fail on findings — Advanced can make a run that reports findings exit 2 (--fail-on-findings, for automation). By default findings are results and the run exits 0.",
             "output — base file name (default: site_audit_TIMESTAMP).",
             LOCATION_HELP,
         ),

@@ -204,13 +204,8 @@ def _run_gap_check(monkeypatch, tmp_path, *flags):
     return check_cdp_isis._run_one(args, controller, False)
 
 
-def test_gaps_are_results_and_exit_two_only_when_strict(monkeypatch, tmp_path, capsys):
+def test_gaps_are_results_and_exit_zero(monkeypatch, tmp_path, capsys):
     assert _run_gap_check(monkeypatch, tmp_path) == 0
     assert capsys.readouterr().out.splitlines()[-1] == (
         "Audit complete: 1 finding reported (see the gap list above). Exit status 0."
     )
-    assert _run_gap_check(monkeypatch, tmp_path, "--fail-on-findings") == 2
-    assert capsys.readouterr().out.splitlines()[-1] == (
-        "Exit status 2: findings reported (see the gap list above)"
-    )
-    assert _run_gap_check(monkeypatch, tmp_path, "--strict") == 2
