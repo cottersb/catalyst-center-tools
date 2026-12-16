@@ -13,6 +13,7 @@ import requests
 import catalyst_endpoints
 import catalyst_versions
 import config
+from audit_helpers import Reply, controller_for
 from catalyst_endpoints import EndpointUnavailable, call_variants, endpoint_url, paginate
 from catalyst_versions import (
     ApiVersion,
@@ -39,27 +40,6 @@ from task_status import (
 
 RELEASES = ["2.3.7.9", "2.3.7.11", "3.1.6", "3.2.3"]
 TOKEN = "tok"
-
-
-class Reply:
-    def __init__(self, body=None, status=200):
-        self._body = body
-        self.status_code = status
-        self.text = json.dumps(body) if body is not None else ""
-        self.headers = {}
-
-    def json(self):
-        if self._body is None:
-            raise ValueError("no body")
-        return self._body
-
-    def raise_for_status(self):
-        if not 200 <= self.status_code < 300:
-            raise requests.exceptions.HTTPError(f"Status {self.status_code}")
-
-
-def controller_for(release, name="lab"):
-    return Controller(name, f"{name}.example.test", 443, "Basic x", False, api_version=release)
 
 
 class FakeController:

@@ -7,20 +7,15 @@ import pytest
 import requests
 from openpyxl import load_workbook
 
-import audit_engine
 import settings_audit
-from test_controller_audit import Deployment
-from test_template_audit import PROJECT, TemplateServer, body
+from audit_helpers import PROJECT, Deployment, TemplateServer
+
+pytestmark = pytest.mark.usefixtures("no_sleep")
 
 TOKEN = "TOKEN-VALUE-0123456789"
 
 
-@pytest.fixture(autouse=True)
-def no_sleep(monkeypatch):
-    monkeypatch.setattr(audit_engine.time, "sleep", lambda s: None)
-
-
-class Fleet:
+class FederationWorld:
     def __init__(self, monkeypatch, tmp_path):
         self.monkeypatch, self.tmp_path = monkeypatch, tmp_path
         self.servers, self.deployments, self.blocks = {}, {}, []
@@ -53,7 +48,7 @@ class Fleet:
 
 @pytest.fixture
 def fleet(monkeypatch, tmp_path):
-    return Fleet(monkeypatch, tmp_path)
+    return FederationWorld(monkeypatch, tmp_path)
 
 
 def two_matching(fleet, **kwargs):

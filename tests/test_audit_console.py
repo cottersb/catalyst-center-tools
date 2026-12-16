@@ -11,7 +11,9 @@ from pathlib import Path
 import pytest
 
 import settings_audit
-from test_controller_audit import cli, no_sleep, two_controllers, world  # noqa: F401 (fixtures)
+from audit_helpers import two_controllers
+
+pytestmark = pytest.mark.usefixtures("no_sleep")
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -148,8 +150,8 @@ def test_import_failure_is_reported_in_one_place(monkeypatch, capsys):
 # --- progress and summary while mocked controllers are audited ----------------------------
 
 
-def test_controller_comparison_prints_progress_then_a_summary(cli, tmp_path, capsys):
-    add, _c, _d, run = cli
+def test_controller_comparison_prints_progress_then_a_summary(compare_cli, tmp_path, capsys):
+    add, _c, _d, run = compare_cli
     two_controllers(add)
     code = run(["--baseline-controller", "controller_a", "--all", "--delay", "0", "-o", "progress"])
     out = capsys.readouterr().out
@@ -171,8 +173,8 @@ def test_controller_comparison_prints_progress_then_a_summary(cli, tmp_path, cap
     assert "FAIL 1" in out
 
 
-def test_a_login_failure_is_one_summary_line_not_one_per_setting(cli, capsys):
-    add, _c, _d, run = cli
+def test_a_login_failure_is_one_summary_line_not_one_per_setting(compare_cli, capsys):
+    add, _c, _d, run = compare_cli
     two_controllers(add)
     add("controller_c", "3.1.6")
 
@@ -190,8 +192,8 @@ def test_a_login_failure_is_one_summary_line_not_one_per_setting(cli, capsys):
     assert "controller_c: login failed: login refused" in out
 
 
-def test_site_audit_prints_progress_and_summary(cli, tmp_path, capsys, monkeypatch):
-    add, controllers, _d, _run = cli
+def test_site_audit_prints_progress_and_summary(compare_cli, tmp_path, capsys, monkeypatch):
+    add, controllers, _d, _run = compare_cli
     add("controller_a", "3.1.6")
     only = [controllers["controller_a"]]
     import config
