@@ -31,25 +31,23 @@ Examples
 from __future__ import annotations
 
 import argparse
-import csv
 import sys
-from pathlib import Path
 
 import config
 from auth import login
 from check_cdp_isis import (
+    command_failure_issue,
     command_output_map,
-    filter_scoped_devices,
     find_command_output,
     parse_cdp_neighbors_detail,
     parse_markers,
+    record_hostname,
+    scoped_inventory,
+    write_issues_csv,
 )
-from devices import device_index, get_all_devices
-from run_commands import (
-    BATCH_SIZE,
-    DEFAULT_RESYNC_WAIT,
-    run_commands,
-)
+from csv_util import write_csv
+from devices import device_index
+from run_commands import add_runner_arguments, run_commands_for_args
 
 # Roles we run commands against and score for redundancy
 AUDIT_ROLES = ("EN", "IN", "CP", "BN", "DS")
@@ -215,19 +213,12 @@ def analyze_records(records, uuid_to_device, min_uplinks=DEFAULT_MIN_UPLINKS):
 
     for record in records or []:
         uuid = record.get("deviceUuid")
-        device = uuid_to_device.get(uuid) or {}
-        hostname = device.get("hostname") or uuid or "unknown"
+        hostname = record_hostname(record, uuid_to_device)
 
         outputs = command_output_map(record)
-        failures = (record.get("commandResponses") or {}).get("FAILURE") or {}
-        if failures:
-            parse_issues.append({
-                "hostname": hostname,
-                "issue": (
-                    f"command FAILURE: "
-                    f"{list(failures.keys()) if isinstance(failures, dict) else failures}"
-                ),
-            })
+        failure_issue = command_failure_issue(hostname, record)
+        if failure_issue:
+            parse_issues.append(failure_issue)
 
         cdp_text = find_command_output(
             outputs,
@@ -281,12 +272,7 @@ def write_summary_csv(path, summaries):
         "interconnect_peers",
         "other_role_peers",
     ]
-    path = Path(path)
-    with path.open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
-        writer.writeheader()
-        for row in summaries:
-            writer.writerow(row)
+    write_csv(path, fields, summaries)
     print(f"Wrote device summary ({len(summaries)} row(s)) to {path}")
 
 
@@ -301,12 +287,7 @@ def write_links_csv(path, link_rows):
         "remote_interface",
         "device_status",
     ]
-    path = Path(path)
-    with path.open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
-        writer.writeheader()
-        for row in link_rows:
-            writer.writerow(row)
+    write_csv(path, fields, link_rows)
     print(f"Wrote {len(link_rows)} link row(s) to {path}")
 
 
@@ -326,10 +307,10 @@ def build_parser():
     )
     p.add_argument(
         "--markers",
-        default="EN,IN,CP,BN,DS",
+        default=",".join(AUDIT_ROLES),
         help=(
             "Hostname markers for devices to audit; dashes optional in CLI "
-            "(default: EN,IN,CP,BN,DS → -EN-,-IN-,…)"
+            f"(default: {','.join(AUDIT_ROLES)})"
         ),
     )
     p.add_argument(
@@ -339,40 +320,7 @@ def build_parser():
         metavar="N",
         help=f"Minimum qualifying uplink CDP peers (default: {DEFAULT_MIN_UPLINKS})",
     )
-    p.add_argument(
-        "--batch-size",
-        type=int,
-        default=BATCH_SIZE,
-        help=f"Command-runner batch size (default: {BATCH_SIZE})",
-    )
-    p.add_argument(
-        "--timeout",
-        type=float,
-        default=180.0,
-        help="Per-task wait timeout seconds (default: 180)",
-    )
-    p.add_argument(
-        "--no-retry",
-        action="store_true",
-        help="Do not resync/retry devices that fail command-runner",
-    )
-    p.add_argument(
-        "--resync-wait",
-        type=float,
-        default=DEFAULT_RESYNC_WAIT,
-        metavar="SECONDS",
-        help=(
-            "Seconds to wait after inventory resync before retry "
-            f"(default: {DEFAULT_RESYNC_WAIT:.0f})"
-        ),
-    )
-    p.add_argument(
-        "--max-retries",
-        type=int,
-        default=1,
-        metavar="N",
-        help="How many resync+retry rounds after the first run (default: 1)",
-    )
+    add_runner_arguments(p)
     config.add_controller_arguments(p)
     return p
 
@@ -385,13 +333,7 @@ def _run_one(args, controller, multiple):
         return 1
 
     try:
-        print("Fetching devices from Catalyst Center...")
-        all_devices = get_all_devices(token, controller=controller)
-        scoped = filter_scoped_devices(all_devices, markers)
-        print(
-            f"Inventory: {len(all_devices)} device(s); "
-            f"hostname markers {markers}: {len(scoped)} device(s)"
-        )
+        scoped = scoped_inventory(token, controller, markers)
         if not scoped:
             print("No devices matched hostname markers; nothing to do.")
             return 0
@@ -405,15 +347,11 @@ def _run_one(args, controller, multiple):
         print(f"Auditing {len(device_uuids)} device(s); commands: {COMMANDS}")
         print(f"Minimum uplinks required: {args.min_uplinks}")
 
-        max_retries = 0 if args.no_retry else args.max_retries
-        records = run_commands(
+        records = run_commands_for_args(
             COMMANDS,
             device_uuids,
             token,
-            batch_size=args.batch_size,
-            timeout=args.timeout,
-            max_retries=max_retries,
-            resync_wait=args.resync_wait,
+            args,
             uuid_to_device=uuid_to_device,
             controller=controller,
         )
@@ -435,13 +373,7 @@ def _run_one(args, controller, multiple):
         write_summary_csv(summary_path, summaries)
         write_links_csv(links_path, link_rows)
 
-        if parse_issues:
-            issues_path = f"{base}_issues.csv"
-            with Path(issues_path).open("w", newline="", encoding="utf-8") as fh:
-                writer = csv.DictWriter(fh, fieldnames=["hostname", "issue"])
-                writer.writeheader()
-                writer.writerows(parse_issues)
-            print(f"Wrote {len(parse_issues)} parse/command issue(s) to {issues_path}")
+        write_issues_csv(base, parse_issues)
 
         fails = [s for s in summaries if s["status"] == "FAIL"]
         passes = [s for s in summaries if s["status"] == "PASS"]

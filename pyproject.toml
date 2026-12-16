@@ -47,6 +47,7 @@ py-modules = [
     "check_cdp_isis",
     "check_redundancy",
     "config",
+    "csv_util",
     "device_power",
     "devices",
     "excel_util",

@@ -36,6 +36,7 @@ from pathlib import Path
 
 import config
 from auth import login
+from csv_util import write_csv
 from sites import (
     build_update_payload,
     extract_task_id,
@@ -60,21 +61,19 @@ CSV_FIELDS = [
 def export_buildings(path, token, controller=None):
     """Write all buildings currently in Catalyst Center to CSV."""
     buildings = get_buildings(token, controller=controller)
-    path = Path(path)
-    with path.open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=CSV_FIELDS, extrasaction="ignore")
-        writer.writeheader()
-        for b in buildings:
-            writer.writerow({
-                "site_id": b.get("site_id") or "",
-                "name": b.get("name") or "",
-                "parent_name": b.get("parent_name") or "",
-                "site_name_hierarchy": b.get("site_name_hierarchy") or "",
-                "address": b.get("address") or "",
-                "latitude": "" if b.get("latitude") is None else b.get("latitude"),
-                "longitude": "" if b.get("longitude") is None else b.get("longitude"),
-                "country": b.get("country") or "",
-            })
+    write_csv(path, CSV_FIELDS, [
+        {
+            "site_id": b.get("site_id") or "",
+            "name": b.get("name") or "",
+            "parent_name": b.get("parent_name") or "",
+            "site_name_hierarchy": b.get("site_name_hierarchy") or "",
+            "address": b.get("address") or "",
+            "latitude": "" if b.get("latitude") is None else b.get("latitude"),
+            "longitude": "" if b.get("longitude") is None else b.get("longitude"),
+            "country": b.get("country") or "",
+        }
+        for b in buildings
+    ])
     print(f"Exported {len(buildings)} building(s) to {path}")
     return len(buildings)
 

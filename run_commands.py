@@ -20,7 +20,6 @@ Examples:
 """
 
 import argparse
-import csv
 import json
 import sys
 import time
@@ -30,6 +29,7 @@ import requests
 
 from auth import auth_headers, login
 import config
+from csv_util import write_csv
 from devices import device_index, device_uuid, get_all_devices, resync_devices
 from excel_util import HAS_OPENPYXL, Workbook, fit_columns, wrap_cells
 from task_status import (
@@ -45,7 +45,9 @@ DEFAULT_COMMANDS = [
 ]
 
 BATCH_SIZE = 20
+DEFAULT_TIMEOUT = 180.0
 DEFAULT_RESYNC_WAIT = 15.0
+DEFAULT_MAX_RETRIES = 1
 
 # Failure text fragments that usually clear after inventory resync + wait
 RETRYABLE_FAILURE_HINTS = (
@@ -244,9 +246,9 @@ def run_commands(
     device_uuids,
     token,
     batch_size=BATCH_SIZE,
-    timeout=180.0,
+    timeout=DEFAULT_TIMEOUT,
     poll_interval=5.0,
-    max_retries=1,
+    max_retries=DEFAULT_MAX_RETRIES,
     resync_wait=DEFAULT_RESYNC_WAIT,
     uuid_to_device=None,
     force_sync=True,
@@ -506,12 +508,7 @@ def export_to_csv(data, filename):
         print("No data to export")
         return False
 
-    headers = _column_headers(data)
-    with Path(filename).open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=headers, extrasaction="ignore")
-        writer.writeheader()
-        for row in data:
-            writer.writerow({h: row.get(h, "") for h in headers})
+    write_csv(filename, _column_headers(data), data)
 
     print(f"Exported {len(data)} rows to {filename}")
     return True
@@ -551,6 +548,59 @@ def load_commands_file(path):
             continue
         commands.append(line)
     return commands
+
+
+def add_runner_arguments(parser):
+    """Command-runner options shared by every tool that runs device commands."""
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=BATCH_SIZE,
+        help=f"Command-runner batch size (default: {BATCH_SIZE})",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT,
+        help=f"Per-task wait timeout seconds (default: {DEFAULT_TIMEOUT:.0f})",
+    )
+    parser.add_argument(
+        "--no-retry",
+        action="store_true",
+        help="Do not resync/retry devices that fail command-runner",
+    )
+    parser.add_argument(
+        "--resync-wait",
+        type=float,
+        default=DEFAULT_RESYNC_WAIT,
+        metavar="SECONDS",
+        help=(
+            "Seconds to wait after inventory resync before retry "
+            f"(default: {DEFAULT_RESYNC_WAIT:.0f})"
+        ),
+    )
+    parser.add_argument(
+        "--max-retries",
+        type=int,
+        default=DEFAULT_MAX_RETRIES,
+        metavar="N",
+        help=f"How many resync+retry rounds after the first run (default: {DEFAULT_MAX_RETRIES})",
+    )
+
+
+def run_commands_for_args(commands, device_uuids, token, args, *, uuid_to_device, controller):
+    """run_commands() with the options added by add_runner_arguments."""
+    return run_commands(
+        commands,
+        device_uuids,
+        token,
+        batch_size=args.batch_size,
+        timeout=args.timeout,
+        max_retries=0 if args.no_retry else args.max_retries,
+        resync_wait=args.resync_wait,
+        uuid_to_device=uuid_to_device,
+        controller=controller,
+    )
 
 
 def build_parser():
@@ -597,40 +647,7 @@ def build_parser():
         metavar="NAME",
         help="Output base name without extension (default: dnac_inventory_TIMESTAMP)",
     )
-    parser.add_argument(
-        "--batch-size",
-        type=int,
-        default=BATCH_SIZE,
-        help=f"Command-runner batch size (default: {BATCH_SIZE})",
-    )
-    parser.add_argument(
-        "--timeout",
-        type=float,
-        default=180.0,
-        help="Per-task wait timeout seconds (default: 180)",
-    )
-    parser.add_argument(
-        "--no-retry",
-        action="store_true",
-        help="Do not resync/retry devices that fail command-runner",
-    )
-    parser.add_argument(
-        "--resync-wait",
-        type=float,
-        default=DEFAULT_RESYNC_WAIT,
-        metavar="SECONDS",
-        help=(
-            "Seconds to wait after inventory resync before retry "
-            f"(default: {DEFAULT_RESYNC_WAIT:.0f})"
-        ),
-    )
-    parser.add_argument(
-        "--max-retries",
-        type=int,
-        default=1,
-        metavar="N",
-        help="How many resync+retry rounds after the first run (default: 1)",
-    )
+    add_runner_arguments(parser)
     config.add_controller_arguments(parser)
     return parser
 
@@ -677,15 +694,11 @@ def _run_one(args, controller, multiple, commands):
             print("No devices with UUIDs found", file=sys.stderr)
             return 1
 
-        max_retries = 0 if args.no_retry else args.max_retries
-        records = run_commands(
+        records = run_commands_for_args(
             commands,
             device_uuids,
             token,
-            batch_size=args.batch_size,
-            timeout=args.timeout,
-            max_retries=max_retries,
-            resync_wait=args.resync_wait,
+            args,
             uuid_to_device=uuid_to_device,
             controller=controller,
         )

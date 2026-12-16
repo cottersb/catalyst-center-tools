@@ -33,21 +33,17 @@ Examples
 from __future__ import annotations
 
 import argparse
-import csv
 import re
 import sys
-from pathlib import Path
 
 import config
 from auth import login
+from csv_util import write_csv
 from devices import device_index, get_all_devices
-from run_commands import (
-    BATCH_SIZE,
-    DEFAULT_RESYNC_WAIT,
-    run_commands,
-)
+from run_commands import add_runner_arguments, run_commands_for_args
 
 DEFAULT_MARKERS = ("-EN-", "-IN-", "-CP-", "-BN-", "-DS-", "-DP-", "-DH-")
+DEFAULT_MARKERS_TEXT = ",".join(marker.strip("-") for marker in DEFAULT_MARKERS)
 COMMANDS = [
     "show cdp neighbors detail",
     "show isis neighbors",
@@ -421,6 +417,44 @@ def find_gaps_for_device(
     return gaps
 
 
+def record_hostname(record, uuid_to_device):
+    """Inventory hostname for a command-runner record (its UUID when unknown)."""
+    uuid = record.get("deviceUuid")
+    device = uuid_to_device.get(uuid) or {}
+    return device.get("hostname") or uuid or "unknown"
+
+
+def command_failure_issue(hostname, record):
+    """A parse-issue row when the record carries command FAILURE entries, else None."""
+    failures = (record.get("commandResponses") or {}).get("FAILURE") or {}
+    if not failures:
+        return None
+    names = list(failures.keys()) if isinstance(failures, dict) else failures
+    return {"hostname": hostname, "issue": f"command FAILURE: {names}"}
+
+
+def write_issues_csv(base, parse_issues):
+    """Write <base>_issues.csv when there are issues. Returns the path or None."""
+    if not parse_issues:
+        return None
+    path = f"{base}_issues.csv"
+    write_csv(path, ["hostname", "issue"], parse_issues)
+    print(f"Wrote {len(parse_issues)} parse/command issue(s) to {path}")
+    return path
+
+
+def scoped_inventory(token, controller, markers):
+    """Fetch the inventory and keep the devices whose hostname matches the markers."""
+    print("Fetching devices from Catalyst Center...")
+    all_devices = get_all_devices(token, controller=controller)
+    scoped = filter_scoped_devices(all_devices, markers)
+    print(
+        f"Inventory: {len(all_devices)} device(s); "
+        f"hostname markers {markers}: {len(scoped)} device(s)"
+    )
+    return scoped
+
+
 def analyze_records(records, uuid_to_device, markers, scoped_norms):
     """
     Analyze command-runner records; return (gaps, device_summaries, parse_issues).
@@ -431,11 +465,9 @@ def analyze_records(records, uuid_to_device, markers, scoped_norms):
 
     for record in records:
         uuid = record.get("deviceUuid")
-        device = uuid_to_device.get(uuid) or {}
-        hostname = device.get("hostname") or uuid or "unknown"
+        hostname = record_hostname(record, uuid_to_device)
 
         outputs = command_output_map(record)
-        failures = (record.get("commandResponses") or {}).get("FAILURE") or {}
 
         cdp_text = find_command_output(
             outputs,
@@ -450,11 +482,9 @@ def analyze_records(records, uuid_to_device, markers, scoped_norms):
             "show isis neighbors detail",
         )
 
-        if failures:
-            parse_issues.append({
-                "hostname": hostname,
-                "issue": f"command FAILURE: {list(failures.keys()) if isinstance(failures, dict) else failures}",
-            })
+        failure_issue = command_failure_issue(hostname, record)
+        if failure_issue:
+            parse_issues.append(failure_issue)
 
         if cdp_text is None:
             parse_issues.append({
@@ -512,12 +542,7 @@ def write_gaps_csv(path, gaps):
         "isis_neighbors_on_device",
         "cdp_neighbors_in_scope",
     ]
-    path = Path(path)
-    with path.open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
-        writer.writeheader()
-        for row in gaps:
-            writer.writerow(row)
+    write_csv(path, fields, gaps)
     print(f"Wrote {len(gaps)} gap row(s) to {path}")
 
 
@@ -530,12 +555,7 @@ def write_summary_csv(path, summaries):
         "isis_total",
         "gaps",
     ]
-    path = Path(path)
-    with path.open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
-        writer.writeheader()
-        for row in summaries:
-            writer.writerow(row)
+    write_csv(path, fields, summaries)
     print(f"Wrote device summary ({len(summaries)} row(s)) to {path}")
 
 
@@ -572,43 +592,13 @@ def build_parser():
     )
     p.add_argument(
         "--markers",
-        default="EN,IN,CP,BN,DS,DP,DH",
+        default=DEFAULT_MARKERS_TEXT,
         help=(
             "Hostname markers without requiring dashes "
-            "(default: EN,IN,CP,BN,DS,DP,DH)"
+            f"(default: {DEFAULT_MARKERS_TEXT})"
         ),
     )
-    p.add_argument(
-        "--batch-size",
-        type=int,
-        default=BATCH_SIZE,
-        help=f"Command-runner batch size (default: {BATCH_SIZE})",
-    )
-    p.add_argument(
-        "--timeout",
-        type=float,
-        default=180.0,
-        help="Per-task wait timeout seconds (default: 180)",
-    )
-    p.add_argument(
-        "--no-retry",
-        action="store_true",
-        help="Do not resync/retry devices that fail command-runner",
-    )
-    p.add_argument(
-        "--resync-wait",
-        type=float,
-        default=DEFAULT_RESYNC_WAIT,
-        metavar="SECONDS",
-        help=f"Seconds to wait after inventory resync before retry (default: {DEFAULT_RESYNC_WAIT:.0f})",
-    )
-    p.add_argument(
-        "--max-retries",
-        type=int,
-        default=1,
-        metavar="N",
-        help="How many resync+retry rounds after the first run (default: 1)",
-    )
+    add_runner_arguments(p)
     config.add_controller_arguments(p)
     return p
 
@@ -621,13 +611,7 @@ def _run_one(args, controller, multiple):
         return 1
 
     try:
-        print("Fetching devices from Catalyst Center...")
-        all_devices = get_all_devices(token, controller=controller)
-        scoped = filter_scoped_devices(all_devices, markers)
-        print(
-            f"Inventory: {len(all_devices)} device(s); "
-            f"hostname markers {markers}: {len(scoped)} device(s)"
-        )
+        scoped = scoped_inventory(token, controller, markers)
         if not scoped:
             print("No devices matched hostname markers; nothing to do.")
             return 0
@@ -636,15 +620,11 @@ def _run_one(args, controller, multiple):
         uuid_to_device, device_uuids = device_index(scoped)
         print(f"Running on {len(device_uuids)} device(s): {COMMANDS}")
 
-        max_retries = 0 if args.no_retry else args.max_retries
-        records = run_commands(
+        records = run_commands_for_args(
             COMMANDS,
             device_uuids,
             token,
-            batch_size=args.batch_size,
-            timeout=args.timeout,
-            max_retries=max_retries,
-            resync_wait=args.resync_wait,
+            args,
             uuid_to_device=uuid_to_device,
             controller=controller,
         )
@@ -667,13 +647,7 @@ def _run_one(args, controller, multiple):
         write_gaps_csv(gaps_path, gaps)
         write_summary_csv(summary_path, summaries)
 
-        if parse_issues:
-            issues_path = f"{base}_issues.csv"
-            with Path(issues_path).open("w", newline="", encoding="utf-8") as fh:
-                writer = csv.DictWriter(fh, fieldnames=["hostname", "issue"])
-                writer.writeheader()
-                writer.writerows(parse_issues)
-            print(f"Wrote {len(parse_issues)} parse/command issue(s) to {issues_path}")
+        write_issues_csv(base, parse_issues)
 
         print("\n========== REVIEW: CDP without matching ISIS ==========")
         if not gaps:
