@@ -449,7 +449,7 @@ def audit_baseline_controller(ui, controllers):
     """Name of the reference controller. Comparing needs at least two."""
     if len(controllers) < 2:
         ui.say(
-            "Error: Controller comparison needs at least two controllers in controllers.env "
+            "Error: Controller audit needs at least two controllers in controllers.env "
             "(see controllers.env.example)."
         )
         raise Cancelled()

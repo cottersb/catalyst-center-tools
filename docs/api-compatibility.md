@@ -119,7 +119,7 @@ from `inheritedSiteId` / `inheritedSiteName` on the same section. Any field
 whose name contains secret, password, passphrase, community or token is dropped
 before the value is stored or compared.
 
-Controller comparison (the default mode) reads the same endpoints for
+The controller audit (`cct-settings-audit`) reads the same endpoints for
 the Global site of each controller (found by its fixed name, `Global`, from the
 paged site list; nothing below it is read). Cross-release handling:
 
