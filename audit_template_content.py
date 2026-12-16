@@ -10,7 +10,7 @@ TemplateContent. Two of them are compared aspect by aspect:
                     come with a unified diff (limited length) and a hash.
   parameters        the variable names. A name on one side only is FAIL.
   default values    the default of a variable both sides have. LOW: reported,
-                    but they do not change the exit status, because variable
+                    but they are not findings, because variable
                     bindings and defaults may differ legitimately.
   language, software type/variant/version, device types, composite and
   containing templates: FAIL when they differ.

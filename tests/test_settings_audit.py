@@ -112,7 +112,7 @@ def test_audit_each_release(make_fleet, release):
     assert inherited.inherited == "inherited from site_a"
     assert cell(result, "id-a", "ntp.servers").inherited == ""
 
-    assert result.exit_status == 2
+    assert result.has_findings
     keys = {(c.site_id, c.key) for c in result.problems()}
     assert keys == {("id-c", "ntp.servers"), ("id-c", "telemetry.wired_data_collection")}
 
@@ -179,7 +179,7 @@ def test_failing_endpoint_is_an_error_not_an_abort(make_fleet):
     assert "ConnectionError" in cell(result, "id-c", "ntp.servers").reason
     assert cell(result, "id-b", "ntp.servers").status == PASS
     assert cell(result, "id-f", "ntp.servers").status == PASS
-    assert result.exit_status == 2
+    assert result.has_findings
 
 
 def test_baseline_endpoint_error_makes_dependent_hard_checks_errors(make_fleet):
@@ -552,12 +552,33 @@ def cli(monkeypatch, make_fleet, tmp_path):
 def test_cli_exit_status_and_report(cli, tmp_path, capsys, release):
     fleet, code = cli(release, ["--baseline", "Global/site_a", "--delay", "0", "-o", "report"])
     out = capsys.readouterr().out
-    assert code == 2
+    assert code == 0
     assert f"Release {release}" in out
     assert "FAIL 2" in out
     assert "Global/site_c: ntp.servers: not set" in out
     assert "found false, expected true" in out
+    assert out.splitlines()[-1] == (
+        "Audit complete: 2 findings reported (see the Failures sheet of the report). Exit status 0."
+    )
     assert (tmp_path / "report.xlsx").is_file()
+
+
+@pytest.mark.parametrize("flag", ["--fail-on-findings", "--strict"])
+def test_cli_strict_exits_two_when_findings_are_reported(cli, flag, capsys):
+    fleet, code = cli("3.1.6", ["--baseline", "Global/site_a", "--delay", "0", "-o", "report", flag])
+    assert code == 2
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "Exit status 2: findings reported (see the Failures sheet of the report)"
+    )
+
+
+def test_cli_strict_clean_run_exits_zero(cli, capsys):
+    fleet, code = cli(
+        "3.1.6",
+        ["--baseline", "Global/site_a", "--site", "Global/site_a/*", "--delay", "0", "-o", "ok", "--strict"],
+    )
+    assert code == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "Exit status 0: no findings"
 
 
 def test_cli_clean_run_exits_zero(cli, make_fleet, tmp_path, capsys):
@@ -590,7 +611,7 @@ def test_cli_per_controller_config_baseline(cli, tmp_path, capsys):
         "delay": 0,
     }))
     fleet, code = cli("3.1.6", ["--config", "audit.json", "-o", "r"])
-    assert code == 2
+    assert code == 0
     assert "baseline Global/site_a" in capsys.readouterr().out
 
 

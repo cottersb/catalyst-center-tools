@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+import audit_console
 import settings_audit
 from audit_helpers import two_controllers
 
@@ -128,8 +129,10 @@ def test_unreachable_controllers_still_print_progress_and_a_summary(tmp_path):
          "--retries", "0", "-o", out_name],
         env, cwd=tmp_path,
     )
-    assert result.returncode == 2
+    assert result.returncode == 1
     out = result.stdout
+    assert "No controller could be read" in out
+    assert "Exit status 1: could not run" in out
     assert "Comparing 1 controller(s) with baseline controller_a" in out
     assert "[1/2] controller_a (baseline)" in out
     assert "controller_b: logging in" in out
@@ -155,7 +158,7 @@ def test_controller_comparison_prints_progress_then_a_summary(compare_cli, tmp_p
     two_controllers(add)
     code = run(["--baseline-controller", "controller_a", "--all", "--delay", "0", "-o", "progress"])
     out = capsys.readouterr().out
-    assert code == 2
+    assert code == 0
     lines = out.splitlines()
 
     def index(text):
@@ -169,7 +172,9 @@ def test_controller_comparison_prints_progress_then_a_summary(compare_cli, tmp_p
     assert index("[2/2] controller_b") < index("Baseline controller controller_a; controllers compared: 2")
     assert index("controllers compared") < index("Report:")
     assert lines[-4] == "Report: progress.xlsx"
-    assert lines[-1].startswith("Exit status")
+    assert lines[-1] == (
+        "Audit complete: 1 finding reported (see the Failures sheet of the report). Exit status 0."
+    )
     assert (tmp_path / "progress.xlsx").is_file()
     assert "FAIL 1" in out
 
@@ -205,11 +210,12 @@ def test_site_audit_prints_progress_and_summary(compare_cli, tmp_path, capsys, m
     monkeypatch.chdir(tmp_path)
     code = site_audit.main(["--baseline", "Global", "--delay", "0", "-o", "persite"])
     out = capsys.readouterr().out
-    assert code in (0, 2)
+    assert code == 0
     assert "Logging in to controller_a" in out
     assert "[1/1] Global (baseline)" in out
     assert out.splitlines()[-2] == "Report: persite.xlsx"
-    assert out.splitlines()[-1].startswith("Exit status")
+    assert out.splitlines()[-1].startswith("Audit complete:")
+    assert out.splitlines()[-1].endswith("Exit status 0.")
 
 
 def test_site_audit_rejects_the_controller_baseline_option(capsys):
@@ -308,3 +314,37 @@ def test_entry_points_are_declared():
     assert 'cct-site-audit = "site_audit:main"' in text
     for module in ("site_audit", "audit_cli", "audit_console"):
         assert f'"{module}"' in text
+
+
+# --- the exit status policy -----------------------------------------------------------
+
+
+class _Part:
+    def __init__(self, has_findings=False, unusable=False):
+        self.has_findings = has_findings
+        self.unusable = unusable
+
+
+def test_findings_exit_zero_unless_strict_and_nothing_readable_is_one():
+    reported = [_Part(has_findings=True)]
+    assert audit_console.run_status(reported) == 0
+    assert audit_console.run_status(reported, strict=True) == 2
+    assert audit_console.run_status([_Part(), _Part()], strict=True) == 0
+    broken = [_Part(has_findings=True), _Part(has_findings=True, unusable=True)]
+    assert audit_console.run_status(broken) == 1
+    assert audit_console.run_status(broken, strict=True) == 1
+    assert audit_console.findings_status(True) == 0
+    assert audit_console.findings_status(True, strict=True) == 2
+    assert audit_console.findings_status(False, strict=True) == 0
+
+
+def test_the_help_of_every_tool_with_a_findings_status_documents_the_flag():
+    import check_cdp_isis
+    import check_redundancy
+    import site_audit
+
+    for build in (check_cdp_isis.build_parser, check_redundancy.build_parser,
+                  settings_audit.build_parser, site_audit.build_parser):
+        parser = build()
+        text = parser.format_help()
+        assert "--fail-on-findings" in text and "--strict" in text

@@ -28,6 +28,10 @@ Examples
   python check_cdp_isis.py -o isis_gaps
   python check_cdp_isis.py --markers AA,BB,CC
   python check_cdp_isis.py --no-retry
+
+Exit status: 0 the check completed (gaps are results, not failures), 1 it could
+not run. With --fail-on-findings (--strict) a run that finds gaps exits 2
+instead, for automation.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ import argparse
 import re
 import sys
 
+import audit_console
 import config
 from auth import login
 from csv_util import write_csv
@@ -598,6 +603,7 @@ def build_parser():
             f"(default: {DEFAULT_MARKERS_TEXT})"
         ),
     )
+    audit_console.add_strict_argument(p)
     add_runner_arguments(p)
     config.add_controller_arguments(p)
     return p
@@ -668,7 +674,11 @@ def _run_one(args, controller, multiple):
             print(f"\nFull list: {gaps_path}")
 
         print(f"\nDevice summary: {summary_path}")
-        return 0 if not gaps else 2
+        status = audit_console.findings_status(bool(gaps), args.fail_on_findings)
+        print(audit_console.exit_line(
+            status, "the gap list above", findings=len(gaps), strict=args.fail_on_findings,
+        ))
+        return status
 
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)

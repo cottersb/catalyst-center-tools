@@ -496,7 +496,7 @@ def output_base(output, default_prefix, controller, multiple):
 
 
 def worst_status(current, new):
-    """Prefer a hard failure (anything other than 0 or 2), then findings (2)."""
+    """Prefer a hard failure (anything other than 0 or 2), then strict-mode findings (2)."""
     def rank(code):
         if code == 0:
             return 0

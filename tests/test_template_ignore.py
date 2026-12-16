@@ -182,11 +182,11 @@ def test_an_address_only_difference_is_not_a_finding_unless_masking_is_off(pair)
     result = audit(pair)
     assert result.problems() == [] and result.diffs == []
     assert result.cells[("core", "EFGH")].content == SAME
-    assert result.exit_status == 0
+    assert not result.has_findings
 
     result = audit(pair, ignore=rules.apply_ignore_overrides({"ip_addresses": False}))
     assert result.cells[("core", "EFGH")].content == DIFFERS
-    assert result.exit_status == 2
+    assert result.has_findings
 
 
 def test_the_report_says_addresses_were_normalized(pair, tmp_path):
@@ -224,7 +224,7 @@ def test_missing_and_extra_templates_are_findings_and_never_content_diffed(pair)
     assert sorted((f.kind, f.severity, f.key) for f in result.problems()) == [
         ("extra", "FAIL", "Only-On-Peer"), ("missing", "FAIL", "Only-On-Baseline"),
     ]
-    assert result.exit_status == 2
+    assert result.has_findings
     assert result.cells[("only-on-baseline", "EFGH")].status == MISSING
     assert result.cells[("only-on-peer", "EFGH")].status == EXTRA
     for key in ("only-on-baseline", "only-on-peer"):
@@ -250,25 +250,27 @@ def run(fleet, *extra):
     )
 
 
-def test_exit_two_is_explained_by_category(fleet, capsys):
+def test_the_status_is_explained_by_category(fleet, capsys):
     a = fleet.add("ABCD")
     b = fleet.add("EFGH")
     for server, code in ((a, "ABCD"), (b, "EFGH")):
         server.add("Shared", body(code))
     a.add("Only-On-Baseline")
     b.add("Only-On-Peer")
-    assert run(fleet) == 2
+    assert run(fleet) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[-2] == (
-        "Findings: naming findings 0, missing templates 1, extra templates 1, content diffs 0, "
-        "settings failures 0, errors 0"
-    ) or lines[-2] == (
         "Findings: naming findings 0, missing templates 1, extra templates 1, content diffs 0, errors 0"
     )
+    assert lines[-1] == (
+        "Audit complete: 2 findings reported (see the Failures sheet of the report). Exit status 0."
+    )
+    assert run(fleet, "--fail-on-findings") == 2
+    lines = capsys.readouterr().out.splitlines()
     assert lines[-1] == "Exit status 2: findings reported (see the Failures sheet of the report)"
 
 
-def test_exit_zero_and_content_only_findings(fleet, capsys):
+def test_masked_differences_are_no_findings_and_content_differences_are(fleet, capsys):
     a = fleet.add("ABCD")
     b = fleet.add("EFGH")
     a.add("Shared", body("ABCD", "ntp server 192.0.2.1\r\n"))
@@ -277,12 +279,16 @@ def test_exit_zero_and_content_only_findings(fleet, capsys):
     out = capsys.readouterr().out
     assert "Compared after masking: site code, IP addresses" in out
     assert "template content compared after masking: site code, IP addresses" in out
-    assert out.splitlines()[-1] == "Exit status 0: no findings"
+    assert out.splitlines()[-1] == "Audit complete: no findings. Exit status 0."
+    assert run(fleet, "--strict") == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "Exit status 0: no findings"
 
     b.templates[next(iter(b.templates))]["templateContent"] = body("EFGH", "ntp server time.example.test\r\n")
-    assert run(fleet) == 2
+    assert run(fleet) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert "content diffs 1" in lines[-2] and lines[-1].startswith("Exit status 2: findings reported")
+    assert "content diffs 1" in lines[-2] and lines[-1].startswith("Audit complete: 1 finding reported")
+    assert run(fleet, "--fail-on-findings") == 2
+    assert capsys.readouterr().out.splitlines()[-1].startswith("Exit status 2: findings reported")
 
 
 def test_the_config_file_turns_ip_masking_off(fleet, capsys):
@@ -292,7 +298,7 @@ def test_the_config_file_turns_ip_masking_off(fleet, capsys):
     b.add("Shared", body("EFGH", "ntp server 198.51.100.1\r\n"))
     cfg = fleet.tmp_path / "audit.json"
     cfg.write_text(json.dumps({"template_ignore": {"ip_addresses": False}}))
-    assert run(fleet, "--config", str(cfg)) == 2
+    assert run(fleet, "--config", str(cfg)) == 0
     out = capsys.readouterr().out
     assert "IP addresses (off)" in out and "content diffs 1" in out
 
@@ -309,6 +315,13 @@ def test_a_bad_ignore_setting_is_a_usage_error_with_exit_status_one(fleet, capsy
 
 
 def test_status_lines():
-    assert audit_console.exit_line(0) == "Exit status 0: no findings"
+    assert audit_console.exit_line(0) == "Audit complete: no findings. Exit status 0."
+    assert audit_console.exit_line(0, strict=True) == "Exit status 0: no findings"
+    assert audit_console.exit_line(0, "the Failures sheet", findings=1, errors=2) == (
+        "Audit complete: 1 finding and 2 errors reported (see the Failures sheet). Exit status 0."
+    )
+    assert audit_console.exit_line(0, "the Failures sheet", errors=1) == (
+        "Audit complete: 1 error reported (see the Failures sheet). Exit status 0."
+    )
     assert audit_console.exit_line(1) == "Exit status 1: could not run"
     assert audit_console.exit_line(2, "the Failures sheet").startswith("Exit status 2: findings reported (see the Failures")

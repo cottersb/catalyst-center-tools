@@ -39,13 +39,15 @@ def test_passing_run_prints_progress_and_the_report_path(fleet, capsys):
     assert (fleet.tmp_path / "report.xlsx").is_file()
 
 
-def test_findings_exit_two_and_are_summarized(fleet, capsys):
+def test_findings_exit_zero_and_are_summarized(fleet, capsys):
     a, b = two_matching(fleet)
     b.add("EFGH-Extra")
     b.templates = {k: v for k, v in b.templates.items() if v["name"] != "Core"}
     code = settings_audit.main(["--templates-only", "--baseline-controller", "ABCD", "--all", "-o", fleet.out()])
     out = capsys.readouterr().out
-    assert code == 2
+    assert code == 0
+    assert out.splitlines()[-1].startswith("Audit complete: ")
+    assert out.splitlines()[-1].endswith("Exit status 0.")
     assert "Naming 1  Missing 1  Extra 1" in out
     assert "NAMING  EFGH: EFGH-Extra:" in out and "-> Extra" in out
     assert "MISSING EFGH: Core:" in out
@@ -177,7 +179,7 @@ def test_a_controller_that_cannot_log_in_is_reported_and_the_run_finishes(fleet,
     monkeypatch.setattr(settings_audit, "get_token", login)
     code = settings_audit.main(["--templates-only", "--baseline-controller", "ABCD", "--all", "-o", fleet.out()])
     out = capsys.readouterr().out
-    assert code == 2
+    assert code == 0
     assert "IJKL: login failed: Failed to obtain token: refused" in out
     assert "ERROR" in out and "Report: " in out
     assert TOKEN not in out
@@ -234,7 +236,7 @@ def test_templates_run_with_the_settings_in_one_run_and_one_workbook(fleet, caps
     )
     assert "PASS " in out and "Naming 0  Missing 0  Extra 0  Content 0  Errors 0" in out
     assert lines[-4] == f"Report: {fleet.out()}.xlsx"
-    assert lines[-1] == "Exit status 0: no findings"
+    assert lines[-1] == "Audit complete: no findings. Exit status 0."
     assert out.count("Report:") == 1
     assert any("/template-programmer/" in path for path, _ in a.calls)
     book = load_workbook(fleet.tmp_path / "report.xlsx")
@@ -248,22 +250,31 @@ def test_templates_run_with_the_settings_in_one_run_and_one_workbook(fleet, caps
     assert "Naming-standard findings" in labels and "Template version compared" in labels
 
 
-def test_the_exit_status_is_the_worst_of_the_two_parts(fleet, capsys):
+def test_findings_in_either_part_exit_zero_by_default_and_two_when_strict(fleet, capsys):
     a, b = two_matching(fleet)
     b.add("EFGH-Extra")
-    assert combined(fleet) == 2
+    assert combined(fleet) == 0
     assert "Naming 1" in capsys.readouterr().out
-    assert settings_audit.main(
-        ["--templates-only", "--baseline-controller", "ABCD", "--all", "-o", fleet.out("only")]
-    ) == 2
+    assert combined(fleet, "--fail-on-findings") == 2
+    only = ["--templates-only", "--baseline-controller", "ABCD", "--all", "-o", fleet.out("only")]
+    assert settings_audit.main(only) == 0
+    assert settings_audit.main([*only, "--strict"]) == 2
 
 
-def test_a_settings_finding_alone_still_exits_two(fleet, capsys):
+def test_a_settings_finding_alone_is_reported_and_exits_two_only_when_strict(fleet, capsys):
     two_matching(fleet)
     fleet.deployments["EFGH"] = Deployment("3.1.6", "gid-EFGH", wired=False)
     code = combined(fleet)
     out = capsys.readouterr().out
-    assert code == 2
+    assert code == 0
+    assert out.splitlines()[-1] == (
+        "Audit complete: 1 finding reported (see the Failures and Template failures sheets "
+        "of the report). Exit status 0."
+    )
+    assert combined(fleet, "--fail-on-findings") == 2
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "Exit status 2: findings reported (see the Failures and Template failures sheets of the report)"
+    )
     assert "Naming 0  Missing 0  Extra 0  Content 0  Errors 0" in out
 
 

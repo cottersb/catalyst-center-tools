@@ -19,8 +19,9 @@ adjustable with --config:
 
 Writes an Excel report and prints progress and a summary.
 
-Exit status: 0 all checks passed, 2 a check failed or a setting could not be
-read, 1 the audit could not run.
+Exit status: 0 the audit completed (findings are results, not failures), 1 it
+could not run or nothing could be read. With --fail-on-findings (--strict) a
+completed run that reports findings or errors exits 2 instead, for automation.
 
 Examples:
   python settings_audit.py --baseline-controller controller_a --all
@@ -221,8 +222,8 @@ def print_template_summary(result, limit=25):
         say(line)
 
 
-def overall_lines(settings_result, template_result, status):
-    """Why the exit status is what it is: the counts per category and the status line."""
+def overall_lines(settings_result, template_result, status, strict=False):
+    """What the run reported (counts per category) and what the exit status means."""
     parts = []
     errors = 0
     if template_result is not None:
@@ -242,9 +243,14 @@ def overall_lines(settings_result, template_result, status):
     sheets = "the Failures sheet of the report"
     if settings_result is not None and template_result is not None:
         sheets = "the Failures and Template failures sheets of the report"
-    elif template_result is not None:
-        sheets = "the Failures sheet of the report"
-    return ["", "Findings: " + ", ".join(parts), audit_console.exit_line(status, sheets)]
+    findings = sum(p.finding_count for p in (settings_result, template_result) if p is not None)
+    lines = ["", "Findings: " + ", ".join(parts)]
+    if status == 1:
+        lines.append("No controller could be read; see the errors above and the Controllers sheet.")
+    lines.append(
+        audit_console.exit_line(status, sheets, findings=findings, errors=errors, strict=strict),
+    )
+    return lines
 
 
 def _compare_controllers(args):
@@ -351,11 +357,9 @@ def _compare_controllers(args):
     if template_result is not None:
         print_template_summary(template_result)
     say(f"Report: {path}")
-    status = 0
-    for part in (settings_result, template_result):
-        if part is not None:
-            status = config.worst_status(status, part.exit_status)
-    for line in overall_lines(settings_result, template_result, status):
+    parts = [p for p in (settings_result, template_result) if p is not None]
+    status = audit_console.run_status(parts, args.fail_on_findings)
+    for line in overall_lines(settings_result, template_result, status, args.fail_on_findings):
         say(line)
     return status
 

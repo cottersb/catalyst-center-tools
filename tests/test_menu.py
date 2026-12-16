@@ -4,6 +4,7 @@ import pytest
 
 import menu
 from check_cdp_isis import build_parser as cdp_parser
+from check_redundancy import build_parser as redundancy_parser
 from power_report import build_parser as power_parser
 from run_commands import build_parser as commands_parser
 from update_buildings import build_parser as buildings_parser
@@ -174,7 +175,7 @@ def test_buildings_asks_for_one_location_and_never_all(monkeypatch, tmp_path):
 
 def test_advanced_cdp_markers_and_no_retry():
     calls, runner = recording_runner()
-    lines = ["2", "3", "1,2,3,4,5", "", "", "", "", "2", "y", "", QUIT]
+    lines = ["2", "3", "1,2,3,4,5", "", "", "", "", "", "2", "y", "", QUIT]
     code, output, feed = run_menu(lines, runner)
     assert code == 0
     argv = ["--markers", "EN,IN,CP,BN,DS", "--no-retry"]
@@ -376,7 +377,7 @@ def test_controller_comparison_advanced_options(monkeypatch, tmp_path):
     cfg = tmp_path / "audit.json"
     cfg.write_text("{}")
     calls, runner = recording_runner()
-    lines = [COMPARE, "3", "", "", "1", "2", "2", str(cfg), "", "", "", "", "audit_out", "", "", QUIT]
+    lines = [COMPARE, "3", "", "", "1", "2", "2", str(cfg), "", "", "", "", "", "audit_out", "", "", QUIT]
     code, output, feed = run_menu(lines, runner)
     assert code == 0
     assert calls == [(
@@ -419,7 +420,7 @@ def test_site_audit_run_asks_for_the_baseline_site():
 
 def test_site_audit_advanced_options():
     calls, runner = recording_runner()
-    lines = [SITES_AUDIT, "3", "", "", "Global/site_a", "Global/Area/*", "", "1,2", "", "", "", "out1", "", "", QUIT]
+    lines = [SITES_AUDIT, "3", "", "", "Global/site_a", "Global/Area/*", "", "1,2", "", "", "", "", "out1", "", "", QUIT]
     code, output, feed = run_menu(lines, runner)
     assert code == 0
     assert calls == [(
@@ -516,7 +517,7 @@ def test_controller_audit_advanced_templates(monkeypatch, tmp_path):
     cfg = tmp_path / "audit.json"
     cfg.write_text("{}")
     calls, runner = recording_runner()
-    lines = [COMPARE, "3", "", "", "1", "2", "2", str(cfg), "y", "", "P1", "P2", "", "15", "", "", "", "out", "", "", QUIT]
+    lines = [COMPARE, "3", "", "", "1", "2", "2", str(cfg), "y", "", "P1", "P2", "", "15", "", "", "", "", "out", "", "", QUIT]
     code, output, feed = run_menu(lines, runner)
     assert calls == [(
         "settings_audit",
@@ -534,7 +535,7 @@ def test_controller_audit_advanced_can_skip_the_settings(monkeypatch, tmp_path):
     write_controllers(path, ["controller_a", "controller_b"], project="Example Project")
     use_locations(monkeypatch, path)
     calls, runner = recording_runner()
-    lines = [COMPARE, "3", "", "", "1", "1", "", "y", "y", "", "", "", "", "", "", "", "", QUIT]
+    lines = [COMPARE, "3", "", "", "1", "1", "", "y", "y", "", "", "", "", "", "", "", "", "", QUIT]
     run_menu(lines, runner)
     assert calls == [("settings_audit", ["--baseline-controller", "controller_a", "--all", "--templates-only"])]
     assert audit_args(calls[0][1]).templates_only
@@ -545,7 +546,7 @@ def test_controller_audit_advanced_config_file_can_leave_the_project_blank(monke
     cfg = tmp_path / "audit.json"
     cfg.write_text("{}")
     calls, runner = recording_runner()
-    run_menu([COMPARE, "3", "", "", "1", "1", str(cfg), "y", "", "", "", "", "", "", "", "", "", "", QUIT], runner)
+    run_menu([COMPARE, "3", "", "", "1", "1", str(cfg), "y", "", "", "", "", "", "", "", "", "", "", "", QUIT], runner)
     assert calls == [(
         "settings_audit",
         ["--baseline-controller", "controller_a", "--all", "--config", str(cfg), "--templates"],
@@ -555,7 +556,7 @@ def test_controller_audit_advanced_config_file_can_leave_the_project_blank(monke
 def test_audit_advanced_options_cover_pacing(monkeypatch, tmp_path):
     three_locations(monkeypatch, tmp_path)
     calls, runner = recording_runner()
-    lines = [COMPARE, "3", "", "", "1", "1", "", "", "0.5", "5", "90", "", "", "", QUIT]
+    lines = [COMPARE, "3", "", "", "1", "1", "", "", "0.5", "5", "90", "", "", "", "", QUIT]
     run_menu(lines, runner)
     assert calls == [("settings_audit", [
         "--baseline-controller", "controller_a", "--all",
@@ -565,7 +566,7 @@ def test_audit_advanced_options_cover_pacing(monkeypatch, tmp_path):
     assert (args.delay, args.retries, args.timeout) == (0.5, 5, 90)
 
     calls.clear()
-    run_menu([SITES_AUDIT, "3", "", "", "Global/site_a", "", "", "0", "", "", "", "1", "", "", QUIT], runner)
+    run_menu([SITES_AUDIT, "3", "", "", "Global/site_a", "", "", "0", "", "", "", "", "1", "", "", QUIT], runner)
     assert calls == [("site_audit", ["--baseline", "Global/site_a", "--delay", "0", "--all"])]
 
 
@@ -586,3 +587,41 @@ def test_audit_advanced_can_only_list_what_is_checked(tmp_path):
     run_menu([SITES_AUDIT, "3", "y", "", "", "", QUIT], runner)
     assert calls == [("site_audit", ["--list-settings"])]
     assert site_args(calls[0][1]).list_settings
+
+
+def test_advanced_audit_forms_offer_fail_on_findings(monkeypatch, tmp_path):
+    three_locations(monkeypatch, tmp_path)
+    calls, runner = recording_runner()
+    _code, output, feed = run_menu([COMPARE, "3", "", "", "1", "1", "", "", "", "", "", "y", "", "", "", QUIT], runner)
+    assert calls == [("settings_audit", ["--baseline-controller", "controller_a", "--all", "--fail-on-findings"])]
+    assert audit_args(calls[0][1]).fail_on_findings is True
+    assert feed.remaining == []
+    assert any("Exit with status 2 when findings are reported" in p for p in feed.prompts)
+
+    calls.clear()
+    _code, _output, feed = run_menu(
+        [SITES_AUDIT, "3", "", "", "Global/site_a", "", "", "", "", "", "y", "", "1", "", "", QUIT], runner
+    )
+    assert calls == [("site_audit", ["--baseline", "Global/site_a", "--fail-on-findings", "--all"])]
+    assert site_args(calls[0][1]).fail_on_findings is True
+    assert feed.remaining == []
+
+
+def test_advanced_check_forms_offer_fail_on_findings():
+    for choice, module, build, before in (
+        ("2", "check_cdp_isis", cdp_parser, ["", ""]),
+        ("3", "check_redundancy", redundancy_parser, ["", "", ""]),
+    ):
+        calls, runner = recording_runner()
+        lines = [choice, "3", *before, "y", "", "", "", "", "", "", QUIT]
+        _code, _output, feed = run_menu(lines, runner)
+        assert [(m, a) for m, a in calls] == [(module, ["--fail-on-findings"])]
+        assert build().parse_args(calls[0][1]).fail_on_findings is True
+        assert feed.remaining == []
+
+
+def test_the_fail_on_findings_prompt_defaults_to_no(monkeypatch, tmp_path):
+    three_locations(monkeypatch, tmp_path)
+    calls, runner = recording_runner()
+    run_menu([COMPARE, "3", "", "", "1", "1", "", "", "", "", "", "", "", "", "", QUIT], runner)
+    assert calls == [("settings_audit", ["--baseline-controller", "controller_a", "--all"])]
