@@ -1,5 +1,5 @@
 """
-Cross-deployment audit (--compare-controllers), against simulated controllers.
+Cross-deployment audit (cct-settings-audit), against simulated controllers.
 
 Each simulated deployment has its own site hierarchy and release. Only the
 Global site's settings are compared; the bodies follow the same assumptions as
@@ -527,7 +527,7 @@ def test_cli_baseline_from_config(cli, tmp_path, capsys):
      "belong to the site audit"),
     (["--per-site", "--baseline-controller", "controller_a", "--all"],
      "belong to the site audit"),
-    (["--per-site", "--compare-controllers", "--all"], "belong to the site audit"),
+    (["--per-site", "--all"], "belong to the site audit"),
     (["--baseline-controller", "controller_a", "--controller", "nope"], "Unknown controller"),
     (["--baseline-controller", "controller_a"], "Multiple controllers are configured"),
     (["--baseline-controller", "controller_a", "--controller", "controller_a"],
@@ -546,13 +546,13 @@ def test_cli_usage_errors_exit_1_without_login(cli, capsys, argv, message):
     assert all(d.calls == [] for d in deployments.values())
 
 
-def test_cli_compare_flag_is_an_accepted_alias(cli, capsys):
+def test_the_retired_compare_flag_is_rejected(cli, capsys):
     add, _c, _d, run = cli
     two_controllers(add)
-    code = run(["--compare-controllers", "--baseline-controller", "controller_a", "--all",
-                "--delay", "0", "-o", "alias"])
-    assert code == 2
-    assert "Baseline controller controller_a" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as exc:
+        run(["--compare-controllers", "--baseline-controller", "controller_a", "--all"])
+    assert exc.value.code == 2
+    assert "unrecognized arguments: --compare-controllers" in capsys.readouterr().err
 
 
 def test_cli_missing_baseline_lists_the_configured_controllers(cli, capsys):
@@ -594,4 +594,4 @@ def test_help_mentions_the_mode(capsys):
     with pytest.raises(SystemExit):
         settings_audit.main(["--help"])
     out = capsys.readouterr().out
-    assert "--compare-controllers" in out and "--baseline-controller" in out
+    assert "--compare-controllers" not in out and "--baseline-controller" in out

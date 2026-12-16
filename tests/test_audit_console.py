@@ -49,9 +49,7 @@ def controllers_file(tmp_path, text=None):
 
 @pytest.mark.parametrize("script", LIBRARIES)
 def test_library_modules_explain_themselves(script):
-    result = run_script(
-        [script, "--compare-controllers", "--baseline-controller", "controller_a", "--all"]
-    )
+    result = run_script([script, "--baseline-controller", "controller_a", "--all"])
     assert result.returncode == 1
     message = result.stderr
     assert f"{script} is a library module" in message
@@ -248,9 +246,8 @@ def test_the_two_audits_are_separate_commands(monkeypatch):
     monkeypatch.setattr(settings_audit, "_compare_controllers", lambda args: seen.append("compare") or 0)
     monkeypatch.setattr(site_audit.config, "run_for_controllers", lambda args, fn: seen.append("site") or 0)
     settings_audit.main(["--baseline-controller", "controller_a"])
-    settings_audit.main(["--compare-controllers", "--baseline-controller", "controller_a"])
     site_audit.main(["--baseline", "Global"])
-    assert seen == ["compare", "compare", "site"]
+    assert seen == ["compare", "site"]
 
 
 def test_output_is_line_buffered_so_progress_is_not_held_back(monkeypatch):

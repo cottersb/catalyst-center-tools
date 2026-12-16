@@ -153,7 +153,7 @@ cct-settings-audit --list-settings        # the checks and how each is classifie
 #                  python site_audit.py --baseline "Global/site_a"
 ```
 
-The console shows progress as it runs (per controller or site, endpoint and setting), then a summary and `Report: <path>`. With no or missing arguments it prints usage and what is missing. `--compare-controllers` is still accepted and is a no-op.
+The console shows progress as it runs (per controller or site, endpoint and setting), then a summary and `Report: <path>`. With no or missing arguments it prints usage and what is missing.
 
 **Checks (both commands).** Each setting is checked one of two ways. The classification lives in one table, `DEFAULT_RULES` in `audit_rules.py`, and can be changed per run with `--config` (no code changes).
 

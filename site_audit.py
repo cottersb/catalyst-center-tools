@@ -128,14 +128,13 @@ def resolve_options(args, cfg, controller):
                 return source[name]
         return None
 
+    delay, retries = audit_cli.pacing(args, cfg)
     return {
         "baseline": pick("baseline", args.baseline),
         "sites": _as_list(pick("sites", args.site), "sites"),
         "types": _as_list(pick("types", args.types), "types"),
-        "delay": args.delay if args.delay is not None else cfg.get("delay", audit_engine.DEFAULT_DELAY),
-        "retries": (
-            args.retries if args.retries is not None else cfg.get("retries", audit_engine.DEFAULT_RETRIES)
-        ),
+        "delay": delay,
+        "retries": retries,
     }
 
 
