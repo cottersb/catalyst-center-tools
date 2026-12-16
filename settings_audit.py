@@ -115,6 +115,12 @@ def build_parser(prog=None):
         'file sets "template_projects".',
     )
     templates.add_argument(
+        "--pair-renames",
+        action="store_true",
+        help="Also compare the content of templates reported as possible renames (a missing and "
+        "an extra template that look like the same template). Without it they are only listed.",
+    )
+    templates.add_argument(
         "--max-diff-lines",
         type=int,
         default=None,
@@ -168,7 +174,11 @@ def _site_flags_used(args):
 
 
 def _template_flags_used(args):
-    flags = (("--project", args.projects), ("--max-diff-lines", args.max_diff_lines))
+    flags = (
+        ("--project", args.projects),
+        ("--max-diff-lines", args.max_diff_lines),
+        ("--pair-renames", args.pair_renames),
+    )
     return [flag for flag, value in flags if value]
 
 
@@ -198,6 +208,20 @@ def template_problem_lines(problems, limit=25):
     return shown
 
 
+def rename_lines(result, limit=25):
+    """One line per possible rename, and one per candidate left unpaired."""
+    lines = [
+        f"  RENAME  {p.controller}: {p.base_name!r} (baseline) -> {p.name!r} "
+        f"({p.confidence} confidence: {p.reason})"
+        + (f"; content {p.content}" if p.content else "")
+        for p in result.renames
+    ]
+    lines += [f"  RENAME? {controller}: {text}" for controller, text in result.rename_notes]
+    if len(lines) > limit:
+        lines = lines[:limit] + [f"  ... and {len(lines) - limit} more (see the Templates sheet)"]
+    return lines
+
+
 def print_template_summary(result, limit=25):
     counts = result.counts()
     say()
@@ -210,6 +234,9 @@ def print_template_summary(result, limit=25):
             f"{project}, {entry.templates} template(s){note}"
         )
     say(f"Match keys: {len(result.keys)}; matched templates compared: {counts['matched']}")
+    say(f"Possible renames: {counts['renames']} (still counted as missing and extra)")
+    for line in rename_lines(result):
+        say(line)
     say(f"Template requests: {result.requests_made} ({result.retried} retried)")
     say(f"Compared after masking: {result.ignore.describe()}")
     say(
@@ -332,6 +359,7 @@ def _compare_controllers(args):
                 timeout=args.timeout,
                 max_diff_lines=args.max_diff_lines or audit_template_content.DEFAULT_MAX_DIFF_LINES,
                 ignore=args._ignore,
+                pair_renames=args.pair_renames,
                 log=say,
             )
     except (

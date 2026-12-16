@@ -117,6 +117,20 @@ class Finding:
 
 
 @dataclass
+class RenamePair:
+    """A baseline-only and a controller-only template that look like the same template."""
+
+    controller: str
+    base_key: str
+    base_name: str
+    key: str
+    name: str
+    confidence: str  # "high" | "medium"
+    reason: str
+    content: str = ""  # with --pair-renames: SAME | DIFFERS | LOW | ERROR | N/A
+
+
+@dataclass
 class ContentDiff:
     key: str
     controller: str
@@ -152,6 +166,8 @@ class TemplateAuditResult:
     cells: dict = field(default_factory=dict)  # (match key, controller) -> Cell
     findings: list = field(default_factory=list)
     diffs: list = field(default_factory=list)
+    renames: list = field(default_factory=list)  # RenamePair
+    rename_notes: list = field(default_factory=list)  # (controller, text): not paired
 
     @property
     def controllers(self):
@@ -165,6 +181,7 @@ class TemplateAuditResult:
         for finding in self.problems():
             counts[finding.kind] += 1
         counts["low"] = len({(d.key, d.controller) for d in self.diffs if d.difference.severity == content.LOW})
+        counts["renames"] = len(self.renames)
         counts["matched"] = sum(
             1 for (key, name), cell in self.cells.items()
             if name != self.baseline and cell.content in (SAME, DIFFERS, LOW)
@@ -361,12 +378,16 @@ def _controller_error(result, source):
     result.findings.append(Finding("error", ERROR, entry.name, detail=entry.note, release=entry.release))
 
 
-def _compare_one(result, base, source, key):
-    """Content comparison of one matched template."""
+def _compare_one(result, base, source, key, source_key=None, cell=None):
+    """
+    Content comparison of one matched template. A possible rename passes the
+    template's key on this controller as source_key and its own cell.
+    """
     name = source.entry.name
-    cell = result.cells[(key, name)]
+    source_key = source_key or key
+    cell = cell or result.cells[(key, name)]
     base_content, base_message = _read_content(base, key)
-    other_content, other_message = _read_content(source, key)
+    other_content, other_message = _read_content(source, source_key)
     problems = []
     if base_content is None:
         problems.append(f"baseline copy could not be read: {base_message}")
@@ -407,14 +428,110 @@ def _compare_one(result, base, source, key):
         cell.content = NA
     else:
         cell.content = SAME
-    if base.listing[key]["committed"] is False or source.listing[key]["committed"] is False:
+    if base.listing[key]["committed"] is False or source.listing[source_key]["committed"] is False:
         extra = "no committed version; the saved copy was compared"
         cell.content_note = f"{cell.content_note}; {extra}" if cell.content_note else extra
 
 
-def _compare_controller(result, base, source, log):
+def _compare_pair(result, base, source, pair):
+    """Content comparison of a possible rename (--pair-renames); the cells stay missing/extra."""
+    cell = Cell(PRESENT, pair.name)
+    _compare_one(result, base, source, pair.base_key, pair.key, cell)
+    pair.content = cell.content
+
+
+def _rename_text(pair, baseline_side):
+    how = f"{pair.confidence} confidence: {pair.reason}"
+    if baseline_side:
+        return f"; possible rename: {pair.name!r} on this controller ({how})"
+    return f"; possible rename of {pair.base_name!r} on the baseline ({how})"
+
+
+def _pair_renames(base, source, codes):
+    """
+    Pair the templates only the baseline has with the ones only this controller
+    has. Returns (RenamePair list, notes about candidates left unpaired).
+
+    1. The same normalized body (site code and addresses masked) is the same
+       template under another name: high confidence.
+    2. Names that are the same words, or nearly the same text, once every site
+       code of the run is removed: medium confidence.
+
+    Pairs are one to one. A template with several candidates is left unpaired
+    and noted. Nothing here changes what is reported as missing or extra.
+    """
+    base_only = sorted(k for k in base.listing if k not in source.listing and k not in base.duplicates)
+    peer_only = sorted(k for k in source.listing if k not in base.listing and k not in source.duplicates)
+    if not base_only or not peer_only:
+        return [], []
+    name = source.entry.name
+    pairs, notes = [], []
+    taken_base, taken_peer = set(), set()
+
+    def add(base_key, key, confidence, reason):
+        pairs.append(RenamePair(
+            name, base_key, base.listing[base_key]["name"], key, source.listing[key]["name"],
+            confidence, reason,
+        ))
+        taken_base.add(base_key)
+        taken_peer.add(key)
+
+    def digests(side, keys):
+        found = {}
+        for key in keys:
+            parsed, _message = _read_content(side, key)
+            if parsed is not None and parsed.body:
+                found.setdefault(parsed.digest, []).append(key)
+        return found
+
+    base_digests, peer_digests = digests(base, base_only), digests(source, peer_only)
+    for digest in sorted(set(base_digests) & set(peer_digests)):
+        left, right = base_digests[digest], peer_digests[digest]
+        if len(left) == 1 and len(right) == 1:
+            add(left[0], right[0], "high", "identical normalized body")
+        else:
+            taken_base.update(left)
+            taken_peer.update(right)
+            notes.append((name, (
+                f"{len(left)} baseline template(s) and {len(right)} here have the same body; "
+                "not paired: " + ", ".join(sorted(source.listing[k]["name"] for k in right))
+            )))
+
+    left_keys = [k for k in base_only if k not in taken_base]
+    right_keys = [k for k in peer_only if k not in taken_peer]
+    scores = {}
+    for lk in left_keys:
+        for rk in right_keys:
+            score, reason = rules_mod.name_similarity(
+                base.listing[lk]["name"], source.listing[rk]["name"], codes,
+            )
+            if score >= rules_mod.RENAME_RATIO:
+                scores[(lk, rk)] = (score, reason)
+    for lk in left_keys:
+        options = sorted(rk for (a, rk) in scores if a == lk)
+        if not options:
+            continue
+        rk = options[0]
+        mutual = sorted(a for (a, b) in scores if b == rk)
+        if len(options) == 1 and mutual == [lk]:
+            add(lk, rk, "medium", scores[(lk, rk)][1])
+        else:
+            candidates = ", ".join(sorted(source.listing[o]["name"] for o in options))
+            notes.append((name, (
+                f"{base.listing[lk]['name']!r} has several possible renames here "
+                f"({candidates}); not paired"
+            )))
+    return sorted(pairs, key=lambda p: p.base_key), notes
+
+
+def _compare_controller(result, base, source, log, codes=(), pair_renames=False):
     name = source.entry.name
     base_keys, keys = set(base.listing), set(source.listing)
+    renames, notes = _pair_renames(base, source, codes)
+    result.renames.extend(renames)
+    result.rename_notes.extend(notes)
+    by_base = {p.base_key: p for p in renames}
+    by_peer = {p.key: p for p in renames}
     for key in base.listing:
         if key in base.duplicates or key in source.duplicates:
             continue
@@ -422,19 +539,26 @@ def _compare_controller(result, base, source, log):
             result.cells[(key, name)] = Cell(PRESENT, source.listing[key]["name"])
         else:
             result.cells[(key, name)] = Cell(MISSING)
+            pair = by_base.get(key)
             result.findings.append(Finding(
                 "missing", FAIL, name, base.listing[key]["display"], "",
-                f"present on the baseline as {base.listing[key]['name']!r}, not found here",
+                f"present on the baseline as {base.listing[key]['name']!r}, not found here"
+                + (_rename_text(pair, True) if pair else ""),
                 release=source.entry.release,
             ))
     for key, record in source.listing.items():
         if key in base_keys or key in source.duplicates:
             continue
         result.cells[(key, name)] = Cell(EXTRA, record["name"])
+        pair = by_peer.get(key)
         result.findings.append(Finding(
             "extra", FAIL, name, record["display"], record["name"],
-            "not present on the baseline", release=source.entry.release,
+            "not present on the baseline" + (_rename_text(pair, False) if pair else ""),
+            release=source.entry.release,
         ))
+    if pair_renames:
+        for pair in renames:
+            _compare_pair(result, base, source, pair)
     for key in base.duplicates:
         if key in keys and key not in source.duplicates:
             result.cells[(key, name)] = Cell(ERROR, source.listing[key]["name"], "baseline match key is ambiguous")
@@ -453,17 +577,21 @@ def run_template_audit(baseline, others, projects, naming_rules, *, login,
                        delay=audit_engine.DEFAULT_DELAY, retries=audit_engine.DEFAULT_RETRIES,
                        timeout=audit_engine.DEFAULT_TIMEOUT,
                        max_diff_lines=content.DEFAULT_MAX_DIFF_LINES, ignore=rules_mod.DEFAULT_IGNORE,
-                       log=print):
+                       pair_renames=False, log=print):
     """
     Compare the templates of others with the baseline controller's.
 
     projects maps each controller name to its candidate project names. Raises
     AuditError when the audit cannot start.
+
+    Templates only one side has are also checked for possible renames (see
+    _pair_renames); with pair_renames the content of each pair is compared too.
     """
     others = [c for c in others if c.name != baseline.name]
     if not others:
         raise AuditError("select at least one controller besides the baseline")
     ordered = [baseline] + others
+    codes = [controller.name for controller in ordered]
     for controller in ordered:
         if not projects.get(controller.name):
             raise AuditError(f"no template project is set for {controller.name}")
@@ -498,7 +626,7 @@ def run_template_audit(baseline, others, projects, naming_rules, *, login,
                 if key not in source.duplicates:
                     result.cells[(key, controller.name)] = Cell(PRESENT, record["name"])
         elif base.entry.ok:
-            _compare_controller(result, base, source, log)
+            _compare_controller(result, base, source, log, codes, pair_renames)
         else:
             reason = (
                 "baseline release does not serve the template API" if base.entry.na

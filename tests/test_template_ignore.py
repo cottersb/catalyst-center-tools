@@ -231,9 +231,7 @@ def test_missing_and_extra_templates_are_findings_and_never_content_diffed(pair)
         assert result.cells[(key, "EFGH")].content == ""
     assert result.diffs == []
     assert result.counts()["matched"] == 1
-    read_ids = {path[len(DETAILS):] for server in servers.values() for path, _ in server.calls
-                if path.startswith(DETAILS)}
-    assert only_base not in read_ids and only_peer not in read_ids
+    assert result.renames == []
 
 
 # --- the console explains the exit status -----------------------------------------------

@@ -516,15 +516,16 @@ def test_controller_audit_advanced_templates(monkeypatch, tmp_path):
     cfg = tmp_path / "audit.json"
     cfg.write_text("{}")
     calls, runner = recording_runner()
-    lines = [COMPARE, "3", "", "", "1", "2", "2", str(cfg), "y", "", "P1", "P2", "", "15", "", "", "", "out", "", "", QUIT]
+    lines = [COMPARE, "3", "", "", "1", "2", "2", str(cfg), "y", "", "P1", "P2", "", "15", "y", "", "", "", "out", "", "", QUIT]
     code, output, feed = run_menu(lines, runner)
     assert calls == [(
         "settings_audit",
         ["--baseline-controller", "controller_a", "--controller", "controller_c", "--config", str(cfg),
-         "--templates", "--project", "P1", "--project", "P2", "--max-diff-lines", "15", "-o", "out"],
+         "--templates", "--project", "P1", "--project", "P2", "--max-diff-lines", "15", "--pair-renames",
+         "-o", "out"],
     )]
     args = audit_args(calls[0][1])
-    assert args.templates and not args.templates_only and args.max_diff_lines == 15
+    assert args.templates and not args.templates_only and args.max_diff_lines == 15 and args.pair_renames
     assert args.controller == ["controller_c"] and args.projects == ["P1", "P2"]
     assert feed.remaining == []
 
