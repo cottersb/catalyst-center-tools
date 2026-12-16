@@ -111,6 +111,7 @@ def collect_global(controller, rules, *, login, delay, retries, timeout, entry, 
     """
     client, version = audit_engine.open_client(
         controller, entry, login=login, delay=delay, retries=retries, timeout=timeout, log=log,
+        purpose="global settings",
     )
     if client is None:
         return _failed(rules, entry.note), None
