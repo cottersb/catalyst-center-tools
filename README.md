@@ -49,10 +49,16 @@ Optional: `pip install -e .` additionally installs the `cct-*` commands listed i
 
 ## Configure
 
-Copy the template and fill in your own values. Use placeholders only in anything you share.
+There are two places to configure controllers:
+
+- **`.env`** - one controller, set by plain `CATALYST_*` variables. Used when there is no `controllers.env`.
+- **`controllers.env`** - one block per controller, separated by blank lines (see [Several controllers](#several-controllers)). When this file exists it is the full list and the connection settings in `.env` are not used.
+
+Copy the templates and fill in your own values. Use placeholders only in anything you share.
 
 ```bash
-cp .env.example .env
+cp .env.example .env                       # one controller
+cp controllers.env.example controllers.env   # several controllers
 ```
 
 ```dotenv
@@ -63,22 +69,30 @@ CATALYST_PASSWORD=your-password
 CATALYST_VERIFY_SSL=true
 ```
 
-| Variable | Description |
-|----------|-------------|
-| `CATALYST_IP` | Controller hostname or IP |
-| `CATALYST_PORT` | Port (default `443`) |
-| `CATALYST_AUTH_HEADER` | Full `Authorization` value, e.g. `Basic <base64>`. Used as-is when set |
-| `CATALYST_USERNAME` / `CATALYST_PASSWORD` | Used to build a Basic header when `CATALYST_AUTH_HEADER` is not set |
-| `CATALYST_API_VERSION` | Release to assume, e.g. `3.1.6`. Empty or `auto` (default) reads it from the controller after login |
-| `CATALYST_VERIFY_SSL` | `true` / `false` (default `false`) |
-| `CATALYST_SUPPRESS_INSECURE_SSL_WARNING` | `true` / `false` (default `true`); hides urllib3 warnings when verification is off |
-| `CATALYST_CONTROLLERS_FILE` | Optional path to a controllers file (see below) |
+### Variable reference
 
-Notes:
+Every variable the code reads. "Where" says which file it can go in: `.env` (or the process environment), a `controllers.env` block, or both. Values in the examples are placeholders.
 
-- `.env` and `controllers.env` are read from the current directory (or next to the source files in a checkout). Both are gitignored. Never commit real credentials.
-- A key in `.env` overrides the same variable in the process environment. Variables the file does not set still come from the environment, so CI can inject them.
-- To build the header yourself: `echo -n 'username:password' | base64`, then `CATALYST_AUTH_HEADER="Basic <output>"`.
+| Variable | Where | Required | Default | Example | Used by | Notes |
+|----------|-------|----------|---------|---------|---------|-------|
+| `NAME` | `controllers.env` | Required when the file has more than one block; optional with one | The block's `CATALYST_IP` | `ABCD` | Every tool (`--controller NAME`, output-file prefix); the template audit | The label for the controller. For the CLI template audit (`settings_audit.py --templates`) it is also the controller's 4-letter site code. Must be unique and cannot contain `/` or `\`. Not read from `.env`: a controller from `.env` is named after its `CATALYST_IP` |
+| `CATALYST_IP` | both | Required | none | `catalyst.example.com` | Every tool | Controller hostname or IP address, without `https://` |
+| `CATALYST_PORT` | both | Optional | `443` | `443` | Every tool | HTTPS port. Blank means the default; a value that is not a whole number is an error |
+| `CATALYST_AUTH_HEADER` | both | Required unless `CATALYST_USERNAME` and `CATALYST_PASSWORD` are set | none | `Basic <base64-username:password>` | Every tool | Full `Authorization` value, used as-is. Wins over username and password when both are set. Build it with `echo -n 'username:password' \| base64` |
+| `CATALYST_USERNAME` | both | Required with `CATALYST_PASSWORD` when no auth header is set | none | `your-username` | Every tool | Used to build a Basic header. Setting only one of username and password is an error that names the missing one (never the value) |
+| `CATALYST_PASSWORD` | both | Required with `CATALYST_USERNAME` when no auth header is set | none | `your-password` | Every tool | See `CATALYST_USERNAME`. Keep it out of anything you share |
+| `CATALYST_VERIFY_SSL` | both | Optional | `false` | `true` | Every tool | `true`, `1` or `yes` (any case) verifies the certificate; anything else, or blank, does not. Per block in `controllers.env` |
+| `CATALYST_API_VERSION` | both | Optional | `auto` | `3.1.6` | Every tool | The release to assume. Blank or `auto` reads it from the controller after login. Otherwise a full release number such as `2.3.7.9`, `2.3.7.11`, `3.1.6` or `3.2.3` (a leading `v` is accepted); anything else is an error. Pin it when the release lookup is blocked. Per block, so controllers on different releases can run in one command |
+| `TEMPLATE_PROJECT` | both | Optional | none | `Example Project` | `settings_audit.py --templates` / `--templates-only`; the menu's Controller audit | The Template Programmer project the template audit reads for that controller. `--project` and the audit config file override it. A controller with no project from any of the three stops the template audit before any request. Ignored by every other tool |
+| `CATALYST_CONTROLLERS_FILE` | `.env` or environment only | Optional | `./controllers.env`, else `controllers.env` next to the source files | `/path/to/controllers.env` | Every tool | Path to the controllers file. Only used when it names an existing file; otherwise the `.env` controller is used. Not read from inside `controllers.env` |
+| `CATALYST_SUPPRESS_INSECURE_SSL_WARNING` | `.env` or environment only | Optional | `true` | `false` | Every tool | When certificate verification is off, hides the urllib3 "Unverified HTTPS request" warning on every call. Process-wide; set `false` to see the warnings again. Not read from `controllers.env` |
+
+Precedence and file handling:
+
+- `.env` and `controllers.env` are read from the current directory, or next to the source files in a checkout. Both are gitignored. Never commit real credentials.
+- A key in `.env` replaces the same variable in the process environment. Variables the file does not set still come from the environment, so CI can inject them.
+- When `controllers.env` exists, each block is complete on its own: connection variables are taken from the block only, never merged from `.env` or the environment. Keys the code does not know are ignored.
+- Lines can be `KEY=value` or `export KEY=value`; `#` starts a comment line; matching single or double quotes around a value are removed. There is no variable expansion and no multi-line value.
 
 ### Supported versions
 
@@ -90,7 +104,7 @@ Compatibility matrix, what was verified, and how to add a release or endpoint: [
 
 ### Several controllers
 
-Copy `controllers.env.example` to `controllers.env`. A blank line separates blocks. Each block has `NAME`, `CATALYST_IP`, and either `CATALYST_AUTH_HEADER` or `CATALYST_USERNAME` plus `CATALYST_PASSWORD`. `NAME` is the label for `--controller`; for the CLI template audit it is also the controller's 4-letter site code (for example `ABCD`). The optional `TEMPLATE_PROJECT` names the Template Programmer project that audit reads. When this file exists it is the full list; the host in `.env` is not also used.
+Copy `controllers.env.example` to `controllers.env`. A blank line separates blocks. Each block has `NAME`, `CATALYST_IP`, and either `CATALYST_AUTH_HEADER` or `CATALYST_USERNAME` plus `CATALYST_PASSWORD`; `CATALYST_PORT`, `CATALYST_VERIFY_SSL`, `CATALYST_API_VERSION` and `TEMPLATE_PROJECT` are optional (see the [variable reference](#variable-reference)). `NAME` is the label for `--controller`; for the CLI template audit it is also the controller's 4-letter site code (for example `ABCD`). When this file exists it is the full list; the host in `.env` is not also used.
 
 With one block, commands run as usual. With more than one, pass `--controller NAME` (repeatable) or `--all`; otherwise the tool exits before login and lists the names. When more than one location runs, output files are prefixed with the block's `NAME`. Each block may set its own `CATALYST_API_VERSION`, so locations on different releases can run in one command. A failed login is reported for that location and the rest still run. `update_buildings.py` takes a single `--controller NAME` and has no `--all`.
 
