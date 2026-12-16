@@ -21,6 +21,7 @@ from fnmatch import fnmatchcase
 
 import requests
 
+import audit_rules
 import catalyst_endpoints
 import catalyst_shapes
 import sites as sites_api
@@ -457,3 +458,7 @@ def run_audit(client, rules, *, baseline_ref=None, site_patterns=None, types=Non
     result.requests_made = client.requests_made
     result.retried = client.retried
     return result
+
+
+if __name__ == "__main__":
+    raise SystemExit(audit_rules.library_notice("audit_engine.py"))

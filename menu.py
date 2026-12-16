@@ -24,6 +24,7 @@ class Cancelled(Exception):
 
 CDP_MARKERS = ("EN", "IN", "CP", "BN", "DS", "DP", "DH")
 REDUNDANCY_MARKERS = ("EN", "IN", "CP", "BN", "DS")
+SITE_TYPES = ("area", "building", "floor")
 
 LOCATION_HELP = (
     "locations — one configured controller is used automatically. "
@@ -158,6 +159,13 @@ class Prompter:
                 return collected
             collected.append(raw)
             first = False
+
+    def required(self, label):
+        while True:
+            raw = self.ask(f"{label}: ")
+            if raw:
+                return raw
+            self.say("A value is required.")
 
     def existing_file(self, label, *, required=False):
         while True:
@@ -437,6 +445,94 @@ def form_buildings(ui):
     return args
 
 
+def audit_baseline_controller(ui, controllers):
+    """Name of the reference controller. Comparing needs at least two."""
+    if len(controllers) < 2:
+        ui.say(
+            "Error: Controller comparison needs at least two controllers in controllers.env "
+            "(see controllers.env.example)."
+        )
+        raise Cancelled()
+    names = [controller.name for controller in controllers]
+    return names[ui.choose("Baseline controller (the reference)", names, allow_back=True)]
+
+
+def run_compare_controllers(ui):
+    controllers = require_controllers(ui)
+    baseline = audit_baseline_controller(ui, controllers)
+    return ["--baseline-controller", baseline, "--all"]
+
+
+def form_compare_controllers(ui):
+    controllers = require_controllers(ui)
+    baseline = audit_baseline_controller(ui, controllers)
+    others = [c.name for c in controllers if c.name != baseline]
+    args = ["--baseline-controller", baseline]
+
+    choice = ui.choose(
+        f"Controllers to compare with {baseline}",
+        ["All other controllers", "Choose controllers"],
+        allow_back=True,
+    )
+    if choice == 0:
+        args.append("--all")
+    else:
+        picked = ui.choose_many(
+            "Select controllers", others, empty_means="none", minimum=1, allow_back=True
+        )
+        for name in picked:
+            args.extend(["--controller", name])
+
+    config_file = ui.existing_file("Config file (JSON)", required=False)
+    if config_file:
+        args.extend(["--config", config_file])
+    output = ui.optional("Output base name", "controller_audit_TIMESTAMP")
+    if output:
+        args.extend(["-o", output])
+    return args
+
+
+def run_site_audit(ui):
+    controllers = require_controllers(ui)
+    baseline = ui.required("Baseline site (full name or id)")
+    args = ["--per-site", "--baseline", baseline]
+    args.extend(controller_args(ui, controllers, allow_all=True))
+    return args
+
+
+def form_site_audit(ui):
+    controllers = require_controllers(ui)
+    config_file = ui.existing_file("Config file (JSON)", required=False)
+    if config_file:
+        baseline = ui.optional("Baseline site (full name or id)", "from the config file")
+    else:
+        baseline = ui.required("Baseline site (full name or id)")
+    args = ["--per-site"]
+    if baseline:
+        args.extend(["--baseline", baseline])
+    if config_file:
+        args.extend(["--config", config_file])
+
+    for pattern in ui.lines("Sites to audit (full name, id or glob such as Global/Area/*)", "every site"):
+        args.extend(["--site", pattern])
+    types = ui.choose_many(
+        "Site types",
+        list(SITE_TYPES),
+        empty_means="all",
+        minimum=1,
+        allow_back=True,
+    )
+    if types != list(SITE_TYPES):
+        for kind in types:
+            args.extend(["--type", kind])
+
+    output = ui.optional("Output base name", "settings_audit_TIMESTAMP")
+    if output:
+        args.extend(["-o", output])
+    args.extend(controller_args(ui, controllers, allow_all=True))
+    return args
+
+
 TOOLS = (
     {
         "title": "Run commands",
@@ -544,6 +640,39 @@ TOOLS = (
         ),
         "run": run_read_only,
         "advanced": run_read_only,
+    },
+    {
+        "title": "Controller comparison",
+        "module": "settings_audit",
+        "script": "settings_audit.py",
+        "summary": "Compare Global-level settings of separate controllers with a baseline controller.",
+        "view": (
+            "Compare Global-level settings of separate controllers with a baseline controller. Read-only; writes Excel.",
+            "baseline controller — the reference, a NAME from controllers.env (required). Needs two or more controllers.",
+            "controllers — All other controllers, or a checklist (Advanced). Run compares with all of them.",
+            "Deployment specific settings (NTP, AAA, DNS, DHCP, banner, ...) only need to be set; on/off and fixed settings must match the baseline.",
+            "config file — optional JSON with rule overrides (Advanced). See audit.example.json.",
+            "output — base file name (default: controller_audit_TIMESTAMP).",
+        ),
+        "run": run_compare_controllers,
+        "advanced": form_compare_controllers,
+    },
+    {
+        "title": "Site settings audit",
+        "module": "settings_audit",
+        "script": "settings_audit.py",
+        "summary": "Compare the sites of one controller with a baseline site.",
+        "view": (
+            "Compare the sites of one controller with a baseline site. Read-only; writes Excel. Same as cct-site-audit.",
+            "baseline site — full name (Global/Area/Site) or id (required unless the config file sets one).",
+            "config file — optional JSON with rule overrides, baseline and site filters (Advanced).",
+            "sites — full names, ids or globs, one per line (default: every site).",
+            "site types — area, building, floor (default: all).",
+            "output — base file name (default: settings_audit_TIMESTAMP).",
+            LOCATION_HELP,
+        ),
+        "run": run_site_audit,
+        "advanced": form_site_audit,
     },
 )
 

@@ -88,7 +88,7 @@ Other differences found in the same comparison, not used by the tools:
 
 ## Cross-site settings audit
 
-`settings_audit.py` (see the README) reads the endpoints above through
+`settings_audit.py` (`cct-settings-audit` and `cct-site-audit`, see the README) reads the endpoints above through
 `call_variants`, once per site and endpoint, with the query `_inherited=true` so
 settings inherited from a parent site are returned. Rules, response paths and
 their default classification are in `audit_rules.py`; the body helpers are in
@@ -119,7 +119,7 @@ from `inheritedSiteId` / `inheritedSiteName` on the same section. Any field
 whose name contains secret, password, passphrase, community or token is dropped
 before the value is stored or compared.
 
-Controller comparison (`--compare-controllers`) reads the same endpoints for
+Controller comparison (the default mode) reads the same endpoints for
 the Global site of each controller (found by its fixed name, `Global`, from the
 paged site list; nothing below it is read). Cross-release handling:
 

@@ -471,7 +471,7 @@ def two_controllers(add):
 def test_cli_compare_exit_status_and_output(cli, tmp_path, capsys):
     add, _c, _d, run = cli
     two_controllers(add)
-    code = run(["--compare-controllers", "--baseline-controller", "controller_a", "--all",
+    code = run(["--baseline-controller", "controller_a", "--all",
                 "--delay", "0", "-o", "xdeploy"])
     out = capsys.readouterr().out
     assert code == 2
@@ -486,7 +486,7 @@ def test_cli_compare_clean_exits_zero(cli, capsys):
     add, _c, _d, run = cli
     add("controller_a", "2.3.7.9")
     add("controller_b", "2.3.7.11", ntp=("ntp7.example.com",))
-    code = run(["--compare-controllers", "--baseline-controller", "controller_a",
+    code = run(["--baseline-controller", "controller_a",
                 "--controller", "controller_b", "--delay", "0"])
     assert code == 0
     assert "FAIL 0" in capsys.readouterr().out
@@ -497,7 +497,7 @@ def test_cli_baseline_is_always_included_and_subset_selectable(cli, capsys):
     add("controller_a", "3.1.6")
     add("controller_b", "3.1.6")
     add("controller_c", "3.1.6", wired=False)
-    code = run(["--compare-controllers", "--baseline-controller", "controller_a",
+    code = run(["--baseline-controller", "controller_a",
                 "--controller", "controller_b", "--delay", "0"])
     assert code == 0
     assert deployments["controller_c"].calls == []
@@ -512,22 +512,25 @@ def test_cli_baseline_from_config(cli, tmp_path, capsys):
         "rules": {"telemetry.wired_data_collection": "ignore"},
         "delay": 0,
     }))
-    assert run(["--compare-controllers", "--all", "--config", "audit.json"]) == 0
+    assert run(["--all", "--config", "audit.json"]) == 0
 
 
 @pytest.mark.parametrize("argv,message", [
-    (["--compare-controllers", "--all"], "needs --baseline-controller"),
-    (["--compare-controllers", "--baseline-controller", "nope", "--all"], "is not configured"),
-    (["--compare-controllers", "--baseline-controller", "controller_a", "--all", "--site", "Global/x"],
-     "apply to site audits"),
-    (["--compare-controllers", "--baseline-controller", "controller_a", "--all", "--baseline", "x"],
-     "apply to site audits"),
-    (["--baseline-controller", "controller_a", "--all"], "needs --compare-controllers"),
-    (["--compare-controllers", "--baseline-controller", "controller_a", "--controller", "nope"],
-     "Unknown controller"),
-    (["--compare-controllers", "--baseline-controller", "controller_a"],
-     "Multiple controllers are configured"),
-    (["--compare-controllers", "--baseline-controller", "controller_a", "--controller", "controller_a"],
+    (["--all"], "--baseline-controller NAME is required"),
+    ([], "--baseline-controller NAME is required"),
+    (["--baseline-controller", "nope", "--all"], "is not configured"),
+    (["--baseline-controller", "controller_a", "--all", "--site", "Global/x"],
+     "apply to the per-site audit"),
+    (["--baseline-controller", "controller_a", "--all", "--baseline", "x"],
+     "apply to the per-site audit"),
+    (["--baseline-controller", "controller_a", "--all", "--type", "building"],
+     "apply to the per-site audit"),
+    (["--per-site", "--baseline-controller", "controller_a", "--all"],
+     "belongs to the controller comparison"),
+    (["--per-site", "--compare-controllers", "--all"], "cannot be combined"),
+    (["--baseline-controller", "controller_a", "--controller", "nope"], "Unknown controller"),
+    (["--baseline-controller", "controller_a"], "Multiple controllers are configured"),
+    (["--baseline-controller", "controller_a", "--controller", "controller_a"],
      "at least one controller besides the baseline"),
 ])
 def test_cli_usage_errors_exit_1_without_login(cli, capsys, argv, message):
@@ -535,9 +538,29 @@ def test_cli_usage_errors_exit_1_without_login(cli, capsys, argv, message):
     two_controllers(add)
     logins = []
     assert run(argv, tokens=lambda c: logins.append(c)) == 1
-    assert message in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert message in err
+    assert err.startswith("usage:")
+    assert "Error:" in err
     assert logins == []
     assert all(d.calls == [] for d in deployments.values())
+
+
+def test_cli_compare_flag_is_an_accepted_alias(cli, capsys):
+    add, _c, _d, run = cli
+    two_controllers(add)
+    code = run(["--compare-controllers", "--baseline-controller", "controller_a", "--all",
+                "--delay", "0", "-o", "alias"])
+    assert code == 2
+    assert "Baseline controller controller_a" in capsys.readouterr().out
+
+
+def test_cli_missing_baseline_lists_the_configured_controllers(cli, capsys):
+    add, _c, _d, run = cli
+    two_controllers(add)
+    run(["--all"])
+    err = capsys.readouterr().err
+    assert "--per-site" in err and "cct-site-audit" in err
 
 
 def test_cli_login_failure_on_one_controller_still_writes_report(cli, tmp_path, capsys):
@@ -551,7 +574,7 @@ def test_cli_login_failure_on_one_controller_still_writes_report(cli, tmp_path, 
             raise Exception("login refused")
         return "tok"
 
-    code = run(["--compare-controllers", "--baseline-controller", "controller_a", "--all",
+    code = run(["--baseline-controller", "controller_a", "--all",
                 "--delay", "0", "-o", "partial"], tokens=tokens)
     out = capsys.readouterr().out
     assert code == 2

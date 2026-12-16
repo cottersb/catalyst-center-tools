@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 from audit_engine import ERROR, FAIL, NA, PASS, site_type
+import audit_rules
 from audit_rules import describe_rules
 
 try:
@@ -296,3 +297,7 @@ def write_compare_workbook(result, path):
 
     workbook.save(Path(path))
     return True
+
+
+if __name__ == "__main__":
+    raise SystemExit(audit_rules.library_notice("audit_report.py"))

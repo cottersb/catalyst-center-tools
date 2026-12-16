@@ -15,6 +15,7 @@ not exist on that release.
 from dataclasses import dataclass, field
 
 import audit_engine
+import audit_rules
 import catalyst_versions
 import sites as sites_api
 from audit_engine import ERROR, FAIL, NA, PASS, AuditClient, AuditError, AuditResult, Cell, Extracted
@@ -102,42 +103,49 @@ def _failed(rules, reason):
     return {rule.key: Extracted("error", reason=reason) for rule in rules}
 
 
-def collect_global(controller, rules, *, login, delay, retries, timeout, entry):
+def collect_global(controller, rules, *, login, delay, retries, timeout, entry, log=print):
     """
     Extracted values of the Global site for one controller, by rule key.
 
     Never raises: a controller that cannot be read yields error values for
     every rule and a note on its entry. Returns (values, version or None).
     """
+    log(f"  {controller.name}: logging in")
     try:
         token = login(controller)
     except Exception as exc:
         entry.note = f"login failed: {str(exc)[:160]}"
+        log(f"  {controller.name}: {entry.note}")
         return _failed(rules, entry.note), None
 
     version = controller.version
     entry.release = f"{version.text} ({version.source})"
     if not version.tested:
         entry.note = "not a tested release"
+    log(f"  {controller.name}: release {entry.release}")
 
     client = AuditClient(
         controller, token, delay=delay, retries=retries, timeout=timeout,
         refresh=lambda: login(controller),
     )
+    log(f"  {controller.name}: finding the {GLOBAL_NAME} site")
     try:
         all_sites = sites_api.get_sites(token, name=GLOBAL_NAME, controller=controller)
         root = find_global([s for s in all_sites if isinstance(s, dict) and s.get("id")])
     except AuditError as exc:
         entry.note = str(exc)
+        log(f"  {controller.name}: {entry.note}")
         return _failed(rules, entry.note), version
     except Exception as exc:
         entry.note = f"could not list sites: {str(exc)[:160]}"
+        log(f"  {controller.name}: {entry.note}")
         return _failed(rules, entry.note), version
 
     observations = {}
     values = {}
     for rule in rules:
         if rule.operation not in observations:
+            log(f"  {controller.name}: reading {rule.category} settings ({rule.operation})")
             observations[rule.operation] = audit_engine.fetch_setting(client, rule.operation, root["id"])
         values[rule.key] = audit_engine.extract(rule, observations[rule.operation], root["id"])
     entry.requests = client.requests_made
@@ -172,17 +180,28 @@ def run_compare(baseline, others, rules, *, login, delay=audit_engine.DEFAULT_DE
         log(f"[{index + 1}/{len(ordered)}] {controller.name}" + (" (baseline)" if is_baseline else ""))
         values, version = collect_global(
             controller, rules, login=login, delay=delay, retries=retries, timeout=timeout,
-            entry=entry,
+            entry=entry, log=log,
         )
         if is_baseline:
             baseline_values, baseline_version = values, version
             result.release = entry.release
         subject = subject_for(controller)
+        uniform = len({(v.status, v.reason) for v in values.values()}) == 1 and any(
+            v.status == "error" for v in values.values()
+        )
         for rule in rules:
-            result.cells[(subject["id"], rule.key)] = judge_across(
+            cell = judge_across(
                 rule, values[rule.key], baseline_values[rule.key], is_baseline, subject,
                 version, baseline_version,
             )
+            result.cells[(subject["id"], rule.key)] = cell
+            if not uniform:
+                reason = f" ({cell.reason[:100]})" if cell.reason else ""
+                log(f"    {controller.name}: {rule.key}: {cell.status}{reason}")
         result.requests_made += entry.requests
         result.retried += entry.retried
     return result
+
+
+if __name__ == "__main__":
+    raise SystemExit(audit_rules.library_notice("audit_compare.py"))

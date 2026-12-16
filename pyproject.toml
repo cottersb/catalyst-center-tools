@@ -26,6 +26,7 @@ cct-power-report = "power_report:main"
 cct-update-buildings = "update_buildings:main"
 cct-get-token = "get_token:main"
 cct-settings-audit = "settings_audit:main"
+cct-site-audit = "settings_audit:site_main"
 
 [tool.setuptools]
 py-modules = [

@@ -11,3 +11,4 @@ Maintain opsec; do not document environment or organizational details.
 - API paths and version differences live in `catalyst_endpoints.py` (registry), `catalyst_versions.py` (detection) and `catalyst_shapes.py` (body adapters). Add endpoints there, not as URL strings in tools. Supported releases and the compatibility matrix are in `docs/api-compatibility.md`; keep that doc technical.
 - Tests live in `tests/` and use HTTP mocks (`tests/conftest.py`). They must not need a live controller or a real `.env` / `controllers.env`. Run `pytest -q`.
 - Write operations (`update_buildings.py`) stay dry-run unless `--commit` is passed. Do not expand command lists or target sets without an explicit request.
+- When adding or changing a CLI script or its options, update `menu.py` (and `tests/test_menu.py`) to match. Library modules that are not entry points should print a pointer to the right command when run directly.
