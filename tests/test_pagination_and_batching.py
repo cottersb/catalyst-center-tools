@@ -48,6 +48,7 @@ def test_main_executes_full_pipeline_and_exports(make_mock_requests, capsys, tmp
     assert "Collecting batch 3/3" in captured.out
     assert "Aggregated 45 device result row(s)" in captured.out
     assert "Results written to" in captured.out
+    assert MOCK_TOKEN not in captured.out + captured.err
 
     exports = list(tmp_path.glob("test_export.xlsx")) + list(tmp_path.glob("test_export.csv"))
     assert len(exports) == 1

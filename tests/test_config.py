@@ -4,6 +4,7 @@ import base64
 import os
 
 import pytest
+import requests
 
 import config
 from auth import get_token
@@ -216,5 +217,47 @@ def test_get_token_posts_to_the_controller(monkeypatch, capsys):
     assert seen["authorization"] == "Basic abc"
     assert seen["verify"] is False
     captured = capsys.readouterr()
-    assert "abc" in captured.out
-    assert "Basic abc" not in captured.out
+    assert "abc" not in captured.out + captured.err
+
+
+def test_get_token_failure_messages_omit_credentials(monkeypatch, capsys):
+    controller = Controller("site_a", "10.9.9.9", 8443, "Basic c2VjcmV0", False)
+
+    class BadBody:
+        text = '{"Token": "tok-secret"'
+
+        def raise_for_status(self):
+            return None
+
+    class NoToken:
+        text = '{"other": "tok-secret"}'
+
+        def raise_for_status(self):
+            return None
+
+    class Denied:
+        text = ""
+
+        def raise_for_status(self):
+            raise requests.exceptions.HTTPError("401 Client Error: Unauthorized")
+
+    for response in (BadBody(), NoToken(), Denied()):
+        monkeypatch.setattr(
+            "auth.requests.request", lambda *a, _r=response, **k: _r
+        )
+        with pytest.raises(Exception) as excinfo:
+            get_token(controller)
+        text = str(excinfo.value) + repr(excinfo.value)
+        assert "tok-secret" not in text
+        assert "c2VjcmV0" not in text
+    captured = capsys.readouterr()
+    assert "tok-secret" not in captured.out + captured.err
+
+
+def test_get_token_cli_still_prints_the_token(monkeypatch, capsys):
+    controller = Controller("site_a", "10.9.9.9", 8443, "Basic abc", False)
+    monkeypatch.setattr("get_token.get_token", lambda c: "tok-visible")
+    from get_token import _run_one
+
+    assert _run_one(None, controller, False) == 0
+    assert "tok-visible" in capsys.readouterr().out
