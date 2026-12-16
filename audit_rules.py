@@ -127,6 +127,17 @@ DEFAULT_RULES = (
 _BY_KEY = {rule.key: rule for rule in DEFAULT_RULES}
 
 
+def library_notice(filename):
+    """Message for a library module run as a script."""
+    return (
+        f"{filename} is a library module and does nothing when run directly.\n"
+        "Run the audit with:\n"
+        "  cct-settings-audit --baseline-controller NAME --all     (compare controllers)\n"
+        "  cct-site-audit --baseline SITE                          (compare sites)\n"
+        "or, from a checkout, python settings_audit.py --help"
+    )
+
+
 class RulesError(ValueError):
     """The rules config is not valid."""
 
@@ -202,7 +213,7 @@ def load_config(path):
         raise RulesError(f"config {path} is not valid JSON: {exc}") from None
     if not isinstance(data, dict):
         raise RulesError(f"config {path} must be a JSON object")
-    allowed = {"baseline", "sites", "types", "rules", "controllers", "delay", "retries"}
+    allowed = {"baseline", "baseline_controller", "sites", "types", "rules", "controllers", "delay", "retries"}
     extra = sorted(set(data) - allowed)
     if extra:
         raise RulesError(f"config has unknown key(s): {', '.join(extra)}")
@@ -219,3 +230,7 @@ def describe_rules(rules):
         rows.append((rule.key, rule.category, rule.label, rule.mode, expected,
                      ", ".join(rule.paths)))
     return rows
+
+
+if __name__ == "__main__":
+    raise SystemExit(library_notice("audit_rules.py"))

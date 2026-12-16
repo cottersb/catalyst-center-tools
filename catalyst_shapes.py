@@ -187,6 +187,14 @@ def setting_value(body, paths, pick=None):
     return None, None
 
 
+def field_present(body, paths):
+    """True when the response carries at least one of the paths (even if empty)."""
+    data = unwrap(body)
+    if not isinstance(data, dict):
+        return False
+    return any(path == "*" or get_path(data, path)[0] for path in paths)
+
+
 def inherited_from(section, site_id=None):
     """
     (site_id, site_name) a setting is inherited from, or None when the response

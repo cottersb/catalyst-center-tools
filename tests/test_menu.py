@@ -9,6 +9,9 @@ from run_commands import build_parser as commands_parser
 from update_buildings import build_parser as buildings_parser
 
 
+QUIT = str(len(menu.TOOLS) + 1)
+
+
 def scripted(lines):
     """Return an input function that yields lines and records prompts."""
     remaining = list(lines)
@@ -66,7 +69,7 @@ def use_locations(monkeypatch, path):
 
 def test_quit_runs_nothing():
     calls, runner = recording_runner()
-    code, _output, feed = run_menu(["7"], runner)
+    code, _output, feed = run_menu([QUIT], runner)
     assert code == 0
     assert calls == []
     assert feed.remaining == []
@@ -74,7 +77,7 @@ def test_quit_runs_nothing():
 
 def test_bad_menu_number_asks_again():
     calls, runner = recording_runner()
-    code, output, feed = run_menu(["nope", "7"], runner)
+    code, output, feed = run_menu(["nope", QUIT], runner)
     assert code == 0
     assert calls == []
     assert "Enter a number from the list." in output
@@ -83,7 +86,7 @@ def test_bad_menu_number_asks_again():
 
 def test_view_options_does_not_run():
     calls, runner = recording_runner()
-    code, output, feed = run_menu(["6", "2", "4", "7"], runner)
+    code, output, feed = run_menu(["6", "2", "4", QUIT], runner)
     assert code == 0
     assert calls == []
     assert "The token is printed." in output
@@ -107,7 +110,7 @@ def test_view_options_does_not_run():
 )
 def test_run_uses_cli_defaults(choice, module, argv):
     calls, runner = recording_runner()
-    code, _output, feed = run_menu([choice, "1", "", "7"], runner)
+    code, _output, feed = run_menu([choice, "1", "", QUIT], runner)
     assert code == 0
     assert calls == [(module, argv)]
     assert feed.remaining == []
@@ -118,7 +121,7 @@ def test_several_controllers_all(monkeypatch, tmp_path):
     write_controllers(path, ["site_a", "site_b", "site_c"])
     use_locations(monkeypatch, path)
     calls, runner = recording_runner()
-    code, output, feed = run_menu(["4", "1", "1", "", "7"], runner)
+    code, output, feed = run_menu(["4", "1", "1", "", QUIT], runner)
     assert code == 0
     assert calls == [("power_report", ["--all"])]
     text = "\n".join(output)
@@ -135,7 +138,7 @@ def test_several_controllers_checkbox(monkeypatch, tmp_path):
     write_controllers(path, ["site_a", "site_b", "site_c"])
     use_locations(monkeypatch, path)
     calls, runner = recording_runner()
-    code, output, feed = run_menu(["4", "1", "2", "1,3", "", "7"], runner)
+    code, output, feed = run_menu(["4", "1", "2", "1,3", "", QUIT], runner)
     assert code == 0
     assert calls == [(
         "power_report",
@@ -155,7 +158,7 @@ def test_buildings_asks_for_one_location_and_never_all(monkeypatch, tmp_path):
     write_controllers(path, ["site_a", "site_b", "site_c"])
     use_locations(monkeypatch, path)
     calls, runner = recording_runner()
-    code, output, feed = run_menu(["5", "1", "2", "", "7"], runner)
+    code, output, feed = run_menu(["5", "1", "2", "", QUIT], runner)
     assert code == 0
     argv = ["export", "-o", "buildings_current.csv", "--controller", "site_b"]
     assert calls == [("update_buildings", argv)]
@@ -170,7 +173,7 @@ def test_buildings_asks_for_one_location_and_never_all(monkeypatch, tmp_path):
 
 def test_advanced_cdp_markers_and_no_retry():
     calls, runner = recording_runner()
-    lines = ["2", "3", "1,2,3,4,5", "", "", "", "", "2", "y", "", "7"]
+    lines = ["2", "3", "1,2,3,4,5", "", "", "", "", "2", "y", "", QUIT]
     code, output, feed = run_menu(lines, runner)
     assert code == 0
     argv = ["--markers", "EN,IN,CP,BN,DS", "--no-retry"]
@@ -201,7 +204,7 @@ def test_commands_file_and_typed_commands(tmp_path):
         "",
         "y",
         "",
-        "7",
+        QUIT,
     ]
     code, _output, feed = run_menu(lines, runner)
     assert code == 0
@@ -236,7 +239,7 @@ def test_missing_commands_file_asks_again(tmp_path):
         "",
         "n",
         "4",
-        "7",
+        QUIT,
     ]
     code, output, feed = run_menu(lines, runner)
     assert code == 0
@@ -247,7 +250,7 @@ def test_missing_commands_file_asks_again(tmp_path):
 
 def test_bad_integer_asks_again():
     calls, runner = recording_runner()
-    lines = ["4", "3", "", "nope", "30", "", "n", "4", "7"]
+    lines = ["4", "3", "", "nope", "30", "", "n", "4", QUIT]
     code, output, feed = run_menu(lines, runner)
     assert code == 0
     assert calls == []
@@ -261,7 +264,7 @@ def test_apply_without_commit_skips_write_confirmation(tmp_path):
     csv_path = tmp_path / "buildings.csv"
     csv_path.write_text("site_id\n", encoding="utf-8")
     calls, runner = recording_runner()
-    lines = ["5", "3", "2", str(csv_path), "", "y", "", "7"]
+    lines = ["5", "3", "2", str(csv_path), "", "y", "", QUIT]
     code, _output, feed = run_menu(lines, runner)
     assert code == 0
     argv = ["apply", "-i", str(csv_path)]
@@ -279,7 +282,7 @@ def test_apply_commit_runs_only_after_yes(monkeypatch, tmp_path):
     csv_path = tmp_path / "buildings.csv"
     csv_path.write_text("site_id\n", encoding="utf-8")
     calls, runner = recording_runner()
-    lines = ["5", "3", "2", str(csv_path), "1", "y", "y", "", "7"]
+    lines = ["5", "3", "2", str(csv_path), "1", "y", "y", "", QUIT]
     code, _output, feed = run_menu(lines, runner)
     assert code == 0
     argv = ["apply", "-i", str(csv_path), "--commit"]
@@ -299,7 +302,7 @@ def test_apply_commit_decline_does_not_run(monkeypatch, tmp_path):
     csv_path = tmp_path / "buildings.csv"
     csv_path.write_text("site_id\n", encoding="utf-8")
     calls, runner = recording_runner()
-    lines = ["5", "3", "2", str(csv_path), "1", "n", "4", "7"]
+    lines = ["5", "3", "2", str(csv_path), "1", "n", "4", QUIT]
     code, output, feed = run_menu(lines, runner)
     assert code == 0
     assert calls == []
@@ -313,11 +316,136 @@ def test_controllers_file_error_does_not_start(monkeypatch, tmp_path):
     path.write_text("NAME=site_a\nCATALYST_IP=10.1.1.1\n", encoding="utf-8")
     use_locations(monkeypatch, path)
     calls, runner = recording_runner()
-    code, output, feed = run_menu(["4", "1", "4", "7"], runner)
+    code, output, feed = run_menu(["4", "1", "4", QUIT], runner)
     assert code == 0
     assert calls == []
     text = "\n".join(output)
     assert "Error:" in text
     assert "site_a" in text
     assert "change-me" not in text
+    assert feed.remaining == []
+
+
+# --- settings audit tools ----------------------------------------------------------------
+
+
+def audit_args(argv):
+    import settings_audit
+
+    return settings_audit.build_parser().parse_args(argv)
+
+
+def three_locations(monkeypatch, tmp_path):
+    path = tmp_path / "controllers.env"
+    write_controllers(path, ["controller_a", "controller_b", "controller_c"])
+    use_locations(monkeypatch, path)
+
+
+COMPARE, SITES_AUDIT = "7", "8"
+
+
+def test_audit_tools_are_listed_after_the_existing_ones():
+    titles = [tool["title"] for tool in menu.TOOLS]
+    assert titles[6:] == ["Controller comparison", "Site settings audit"]
+    assert titles[:6][-1] == "Get token"
+
+
+def test_controller_comparison_run_asks_for_the_baseline(monkeypatch, tmp_path):
+    three_locations(monkeypatch, tmp_path)
+    calls, runner = recording_runner()
+    code, output, feed = run_menu([COMPARE, "1", "2", "", QUIT], runner)
+    assert code == 0
+    assert calls == [("settings_audit", ["--baseline-controller", "controller_b", "--all"])]
+    text = "\n".join(output)
+    assert "Baseline controller (the reference)" in text
+    assert "python settings_audit.py --baseline-controller controller_b --all" in text
+    args = audit_args(calls[0][1])
+    assert args.baseline_controller == "controller_b" and args.all and not args.per_site
+    assert feed.remaining == []
+
+
+def test_controller_comparison_advanced_options(monkeypatch, tmp_path):
+    three_locations(monkeypatch, tmp_path)
+    cfg = tmp_path / "audit.json"
+    cfg.write_text("{}")
+    calls, runner = recording_runner()
+    lines = [COMPARE, "3", "1", "2", "2", str(cfg), "audit_out", "", "", QUIT]
+    code, output, feed = run_menu(lines, runner)
+    assert code == 0
+    assert calls == [(
+        "settings_audit",
+        ["--baseline-controller", "controller_a", "--controller", "controller_c",
+         "--config", str(cfg), "-o", "audit_out"],
+    )]
+    args = audit_args(calls[0][1])
+    assert args.controller == ["controller_c"] and args.output == "audit_out"
+    assert "Controllers to compare with controller_a" in "\n".join(output)
+    assert feed.remaining == []
+
+
+def test_controller_comparison_advanced_all_others(monkeypatch, tmp_path):
+    three_locations(monkeypatch, tmp_path)
+    calls, runner = recording_runner()
+    run_menu([COMPARE, "3", "3", "1", "", "", "", "", QUIT], runner)
+    assert calls == [("settings_audit", ["--baseline-controller", "controller_c", "--all"])]
+
+
+def test_controller_comparison_needs_two_controllers():
+    calls, runner = recording_runner()
+    code, output, feed = run_menu([COMPARE, "1", "4", QUIT], runner)
+    assert code == 0
+    assert calls == []
+    assert any("needs at least two controllers" in line for line in output)
+    assert feed.remaining == []
+
+
+def test_site_audit_run_asks_for_the_baseline_site():
+    calls, runner = recording_runner()
+    code, output, feed = run_menu([SITES_AUDIT, "1", "", "Global/site_a", "", QUIT], runner)
+    assert code == 0
+    assert "A value is required." in output
+    assert calls == [("settings_audit", ["--per-site", "--baseline", "Global/site_a"])]
+    args = audit_args(calls[0][1])
+    assert args.per_site and args.baseline == "Global/site_a"
+    assert feed.remaining == []
+
+
+def test_site_audit_advanced_options():
+    calls, runner = recording_runner()
+    lines = [SITES_AUDIT, "3", "", "Global/site_a", "Global/Area/*", "", "1,2", "out1", "", "", QUIT]
+    code, output, feed = run_menu(lines, runner)
+    assert code == 0
+    assert calls == [(
+        "settings_audit",
+        ["--per-site", "--baseline", "Global/site_a", "--site", "Global/Area/*",
+         "--type", "area", "--type", "building", "-o", "out1"],
+    )]
+    args = audit_args(calls[0][1])
+    assert args.site == ["Global/Area/*"] and args.types == ["area", "building"]
+    assert feed.remaining == []
+
+
+def test_site_audit_advanced_with_a_config_file_can_leave_the_baseline_blank(tmp_path):
+    cfg = tmp_path / "audit.json"
+    cfg.write_text("{}")
+    calls, runner = recording_runner()
+    lines = [SITES_AUDIT, "3", str(cfg), "", "", "", "", "", "", QUIT]
+    run_menu(lines, runner)
+    assert calls == [("settings_audit", ["--per-site", "--config", str(cfg)])]
+
+
+def test_site_audit_with_several_locations_offers_all_or_a_choice(monkeypatch, tmp_path):
+    three_locations(monkeypatch, tmp_path)
+    calls, runner = recording_runner()
+    run_menu([SITES_AUDIT, "1", "Global/site_a", "1", "", QUIT], runner)
+    assert calls == [("settings_audit", ["--per-site", "--baseline", "Global/site_a", "--all"])]
+
+
+@pytest.mark.parametrize("tool", [COMPARE, SITES_AUDIT])
+def test_audit_view_options_do_not_run(tool):
+    calls, runner = recording_runner()
+    code, output, feed = run_menu([tool, "2", "4", QUIT], runner)
+    assert calls == []
+    text = "\n".join(output)
+    assert "Read-only" in text and "output — base file name" in text
     assert feed.remaining == []
