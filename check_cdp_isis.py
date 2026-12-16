@@ -1,15 +1,14 @@
 """
-Check that fabric-style switches with CDP adjacency to each other also have
+Check that in-scope switches with CDP adjacency to each other also have
 ISIS neighborship on those links.
 
 Scope
 -----
-Inventory hostnames containing any of (case-insensitive):
-  -EN-  -IN-  -CP-  -BN-  -DS-  -DP-  -DH-
+Inventory hostnames containing any configured role marker (case-insensitive,
+see --markers and DEFAULT_MARKERS).
 
-Only CDP neighbors that also match that hostname pattern (or resolve to a
-scoped inventory device) are evaluated. Phones, APs, routers outside the set,
-etc. are ignored.
+Only CDP neighbors that also match a marker (or resolve to a scoped inventory
+device) are evaluated. Other neighbor types are ignored.
 
 Method
 ------
@@ -27,7 +26,7 @@ Examples
 --------
   python check_cdp_isis.py
   python check_cdp_isis.py -o isis_gaps
-  python check_cdp_isis.py --markers EN,IN,CP,BN,DS,DP,DH
+  python check_cdp_isis.py --markers AA,BB,CC
   python check_cdp_isis.py --no-retry
 """
 
@@ -275,7 +274,7 @@ def parse_isis_neighbors(text):
     neighbors = []
     # Skip until header; rows look like:
     # System Id      Type Interface   IP Address      State Holdtime Circuit Id
-    # SW-EN-01       L2   Gi1/0/1     10.0.0.1        UP    25       01
+    # SW-AA-01       L2   Gi1/0/1     10.0.0.1        UP    25       01
     header_re = re.compile(r"System\s+Id\s+Type\s+Interface", re.IGNORECASE)
     # system type iface ip state ...
     row_re = re.compile(

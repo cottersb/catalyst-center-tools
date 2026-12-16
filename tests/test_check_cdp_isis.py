@@ -13,7 +13,7 @@ from check_cdp_isis import (
 
 CDP_DETAIL = """
 -------------------------
-Device ID: sw-en-01.lab.local
+Device ID: sw-en-01.example.com
 Entry address(es):
   IP address: 10.1.1.1
 Platform: cisco C9300-48P,  Capabilities: Router Switch IGMP
@@ -21,7 +21,7 @@ Interface: GigabitEthernet1/0/1,  Port ID (outgoing port): GigabitEthernet1/0/2
 Holdtime : 150 sec
 
 -------------------------
-Device ID: ap-3800.lab.local
+Device ID: ap-3800.example.com
 Entry address(es):
   IP address: 10.1.1.50
 Platform: cisco AIR,  Capabilities: Trans-Bridge
@@ -67,7 +67,7 @@ def test_normalize_interface():
 def test_parse_cdp_detail():
     nbrs = parse_cdp_neighbors_detail(CDP_DETAIL)
     assert len(nbrs) == 3
-    assert nbrs[0]["neighbor"] == "sw-en-01.lab.local"
+    assert nbrs[0]["neighbor"] == "sw-en-01.example.com"
     assert "GigabitEthernet1/0/1" in nbrs[0]["local_interface"]
     assert nbrs[2]["neighbor"] == "SW-BN-02"
 
@@ -98,8 +98,8 @@ def test_ap_neighbor_ignored():
     scoped_norms = {"LOCAL-EN-01"}
     cdp = parse_cdp_neighbors_detail(CDP_DETAIL)
     # Only AP would be ignored; EN and BN are in scope by marker on peer name
-    assert peer_in_scope("ap-3800.lab.local", markers, scoped_norms) is False
-    assert peer_in_scope("sw-en-01.lab.local", markers, scoped_norms) is True
+    assert peer_in_scope("ap-3800.example.com", markers, scoped_norms) is False
+    assert peer_in_scope("sw-en-01.example.com", markers, scoped_norms) is True
 
 
 def test_filter_scoped_devices():

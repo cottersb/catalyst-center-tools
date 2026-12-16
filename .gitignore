@@ -45,3 +45,19 @@ cdp_isis_gaps_*.csv
 redundancy_*.csv
 buildings_current.csv
 buildings_corrected.csv
+
+# Other local/secret material
+*.pem
+*.key
+*.crt
+*.p12
+.netrc
+secrets*
+token*.txt
+*.xlsx
+inventory*.csv
+inventory*.json
+*_current.csv
+*_corrected.csv
+*.log
+.DS_Store

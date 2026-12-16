@@ -466,7 +466,7 @@ TOOLS = (
         "summary": "Flag in-scope CDP peers that have no matching ISIS neighbor.",
         "view": (
             "Flag in-scope CDP peers that have no matching ISIS neighbor.",
-            "markers — EN, IN, CP, BN, DS, DP, DH (default: all). Extra markers are a text line.",
+            "markers — hostname role markers to include (default: built-in set). Extra markers are a text line.",
             "output — base file name (default: cdp_isis_gaps_TIMESTAMP).",
             "batch size — devices per command-runner batch (default: 20).",
             "timeout — seconds to wait for each task (default: 180).",
@@ -485,7 +485,7 @@ TOOLS = (
         "summary": "Check role-aware uplink counts from CDP.",
         "view": (
             "Check role-aware uplink counts from CDP.",
-            "markers — EN, IN, CP, BN, DS (default: all). Extra markers are a text line.",
+            "markers — hostname role markers to audit (default: built-in set). Extra markers are a text line.",
             "minimum uplinks — qualifying uplink peers required (default: 2).",
             "output — base file name (default: redundancy_TIMESTAMP).",
             "batch size — devices per command-runner batch (default: 20).",

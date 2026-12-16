@@ -50,7 +50,7 @@ class _MockResponse:
 def _switch(**overrides):
     device = {
         "id": "sw-1",
-        "hostname": "bldg-EN-access.lab",
+        "hostname": "bldg-EN-access.example.com",
         "platformId": "C9300-48P",
         "managementIpAddress": "10.1.1.1",
         "family": "Switches and Hubs",
@@ -299,7 +299,7 @@ def test_psu_count_skips_not_present_slots(monkeypatch):
 
     monkeypatch.setattr(device_power.requests, "request", mock_request)
     headers = ["Device Name", "Management IP"]
-    rows = [{"Device Name": "bldg-EN-access.lab", "Management IP": "10.1.1.1"}]
+    rows = [{"Device Name": "bldg-EN-access.example.com", "Management IP": "10.1.1.1"}]
     _headers, rows = attach_inventory(headers, rows, [_switch()], "tok")
     assert rows[0]["psu_slots"] == 3
     assert rows[0]["psu_count"] == 1
@@ -384,8 +384,8 @@ def test_build_report_request_scopes_global_and_can_override():
     }]
     assert body["schedule"] == {"type": "SCHEDULE_NOW"}
 
-    other = build_report_request(group, view, "Global/Lab", "switch-power")
-    assert other["view"]["filters"][0]["value"][0]["value"] == "Global/Lab"
+    other = build_report_request(group, view, "Global/Area", "switch-power")
+    assert other["view"]["filters"][0]["value"][0]["value"] == "Global/Area"
 
     bare = build_report_request(group, {"viewId": "view-1", "name": "PoE"}, "Global", "switch-power")
     names = [field["name"] for field in bare["view"]["fieldGroups"][0]["fields"]]
@@ -396,7 +396,7 @@ def test_build_report_request_scopes_global_and_can_override():
 def test_attach_inventory_joins_model_and_psu(monkeypatch):
     headers = ["Device Name", "Management IP", "Power Budget", "Power Consumed", "Power Usage(%)", "Power Remaining"]
     rows = [{
-        "Device Name": "bldg-EN-access.lab",
+        "Device Name": "bldg-EN-access.example.com",
         "Management IP": "10.1.1.1",
         "Power Budget": "925",
         "Power Consumed": "100",
@@ -502,8 +502,8 @@ def test_load_switch_psus_stops_between_devices(monkeypatch):
     monkeypatch.setattr(device_power, "load_psus", mock_load)
     devices = [
         _switch(),
-        _switch(id="sw-2", hostname="other.lab", managementIpAddress="10.2.2.2"),
-        _switch(id="rtr-1", hostname="wan.lab", family="Routers", managementIpAddress="10.3.3.3"),
+        _switch(id="sw-2", hostname="other.example.com", managementIpAddress="10.2.2.2"),
+        _switch(id="rtr-1", hostname="wan.example.com", family="Routers", managementIpAddress="10.3.3.3"),
     ]
     cache = load_switch_psus("tok", devices, stop)
     assert calls == ["sw-1"]
@@ -535,7 +535,7 @@ def test_psus_load_while_report_waits(monkeypatch):
         "get_all_devices",
         lambda token, **_kwargs: [
             _switch(),
-            _switch(id="rtr-1", hostname="wan.lab", family="Routers", managementIpAddress="10.9.9.9"),
+            _switch(id="rtr-1", hostname="wan.example.com", family="Routers", managementIpAddress="10.9.9.9"),
         ],
     )
     csv_text, _usage, devices, cache = collect_report_context("tok")
@@ -576,7 +576,7 @@ def test_report_failure_stops_prefetch(monkeypatch):
 
 def test_attach_inventory_uses_psu_cache(monkeypatch):
     headers = ["Device Name", "Management IP"]
-    rows = [{"Device Name": "bldg-EN-access.lab", "Management IP": "10.1.1.1"}]
+    rows = [{"Device Name": "bldg-EN-access.example.com", "Management IP": "10.1.1.1"}]
 
     def mock_request(method, url, headers=None, params=None, verify=True, json=None):
         raise AssertionError(url)
@@ -596,8 +596,8 @@ def test_attach_inventory_uses_psu_cache(monkeypatch):
 
     stack = [
         _switch(id="sw-1", platformId="C9300-48P"),
-        _switch(id="sw-2", hostname="bldg-EN-access.lab", platformId="C9300-48P", managementIpAddress="10.1.1.1"),
-        _switch(id="sw-3", hostname="bldg-EN-access.lab", platformId="C9300-24U", managementIpAddress="10.1.1.1"),
+        _switch(id="sw-2", hostname="bldg-EN-access.example.com", platformId="C9300-48P", managementIpAddress="10.1.1.1"),
+        _switch(id="sw-3", hostname="bldg-EN-access.example.com", platformId="C9300-24U", managementIpAddress="10.1.1.1"),
     ]
     cache["sw-2"] = ([{
         "name": "PSU 2",
@@ -665,7 +665,7 @@ def test_main_writes_xlsx(monkeypatch, tmp_path):
     monkeypatch.setattr("power_report.get_token", lambda *args, **kwargs: "tok")
     csv_text = (
         "Device Name,Management IP,Power Budget,Power Consumed,Power Usage(%)\n"
-        "bldg-EN-access.lab,10.1.1.1,925,120.5,13\n"
+        "bldg-EN-access.example.com,10.1.1.1,925,120.5,13\n"
     )
     cache = {"sw-1": ([{
         "name": "PSU 1",
@@ -675,11 +675,11 @@ def test_main_writes_xlsx(monkeypatch, tmp_path):
     }], "")}
 
     def mock_collect(token, site="Global", timeout=600, name=None, **_kwargs):
-        assert site == "Global/Lab"
+        assert site == "Global/Area"
         return csv_text, "Power Usage(%)", [_switch()], cache
 
     monkeypatch.setattr("power_report.collect_report_context", mock_collect)
-    rc = main(["-o", "site_power", "--site", "Global/Lab"])
+    rc = main(["-o", "site_power", "--site", "Global/Area"])
     assert rc == 0
 
     sheet = load_workbook(tmp_path / "site_power.xlsx").active
@@ -700,21 +700,21 @@ def test_main_writes_xlsx(monkeypatch, tmp_path):
 def test_main_prefixes_each_controller_and_continues(monkeypatch, tmp_path):
     from config import Controller
 
-    austin = Controller("austin", "10.1.1.1", 443, "Basic YQ==", False)
-    dallas = Controller("dallas", "10.2.2.2", 443, "Basic Yg==", False)
-    monkeypatch.setattr("config.load_controllers", lambda path=None: [austin, dallas])
+    site_a = Controller("site_a", "10.1.1.1", 443, "Basic YQ==", False)
+    site_b = Controller("site_b", "10.2.2.2", 443, "Basic Yg==", False)
+    monkeypatch.setattr("config.load_controllers", lambda path=None: [site_a, site_b])
     seen = []
 
     def fake_token(controller=None):
         seen.append(controller.name)
-        if controller.name == "austin":
+        if controller.name == "site_a":
             raise Exception("auth failed")
         return "tok"
 
     monkeypatch.setattr("power_report.get_token", fake_token)
     csv_text = (
         "Device Name,Management IP,Power Budget,Power Consumed,Power Usage(%)\n"
-        "bldg-EN-access.lab,10.1.1.1,925,120.5,13\n"
+        "bldg-EN-access.example.com,10.1.1.1,925,120.5,13\n"
     )
 
     def mock_collect(token, site="Global", timeout=600, name=None, controller=None):
@@ -729,7 +729,7 @@ def test_main_prefixes_each_controller_and_continues(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     rc = main(["--all", "-o", "site_power"])
     assert rc == 1
-    assert seen == ["austin", "dallas"]
-    assert (tmp_path / "dallas_site_power.xlsx").is_file()
-    assert not (tmp_path / "austin_site_power.xlsx").exists()
+    assert seen == ["site_a", "site_b"]
+    assert (tmp_path / "site_b_site_power.xlsx").is_file()
+    assert not (tmp_path / "site_a_site_power.xlsx").exists()
     assert not (tmp_path / "site_power.xlsx").exists()

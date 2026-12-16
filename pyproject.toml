@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "catalyst-center-tools"
+version = "0.1.0"
+description = "Command-line utilities for the Cisco Catalyst Center (DNA Center) Intent API"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "GPL-3.0-only" }
+dependencies = [
+    "requests>=2.31,<3",
+    "openpyxl>=3.1,<4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+cct-menu = "menu:main"
+cct-run-commands = "run_commands:main"
+cct-check-cdp-isis = "check_cdp_isis:main"
+cct-check-redundancy = "check_redundancy:main"
+cct-power-report = "power_report:main"
+cct-update-buildings = "update_buildings:main"
+cct-get-token = "get_token:main"
+
+[tool.setuptools]
+py-modules = [
+    "auth",
+    "check_cdp_isis",
+    "check_redundancy",
+    "config",
+    "device_power",
+    "devices",
+    "get_token",
+    "menu",
+    "power_report",
+    "run_commands",
+    "sites",
+    "task_status",
+    "update_buildings",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
