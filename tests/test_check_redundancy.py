@@ -146,3 +146,32 @@ def test_analyze_records_from_command_runner_payload():
     assert summaries[0]["uplink_count"] == 2
     assert len(link_rows) == 2
     assert all(r["link_type"] == "uplink" for r in link_rows)
+
+
+def _run_redundancy(monkeypatch, tmp_path, cdp_text):
+    import check_redundancy
+    from config import Controller
+
+    device = {"id": "u1", "hostname": "SITE-EN-01"}
+    record = {"deviceUuid": "u1", "commandResponses": {"SUCCESS": {"show cdp neighbors detail": cdp_text}}}
+    controller = Controller("lab", "lab.example.test", 443, "Basic x", False)
+    monkeypatch.setattr(check_redundancy, "login", lambda c: "tok")
+    monkeypatch.setattr(check_redundancy, "scoped_inventory", lambda token, c, markers: [device])
+    monkeypatch.setattr(check_redundancy, "run_commands_for_args", lambda *a, **k: [record])
+    monkeypatch.chdir(tmp_path)
+    args = check_redundancy.build_parser().parse_args(["-o", "out"])
+    return check_redundancy._run_one(args, controller, False)
+
+
+def test_findings_exit_with_2_and_a_clean_run_with_0(monkeypatch, tmp_path):
+    one_uplink = (
+        "Device ID: SITE-IN-01\nInterface: GigabitEthernet1/0/1,  "
+        "Port ID (outgoing port): GigabitEthernet1/0/2\n"
+    )
+    assert _run_redundancy(monkeypatch, tmp_path, one_uplink) == 2
+    two_uplinks = one_uplink + (
+        "-------------------------\nDevice ID: SITE-IN-02\nInterface: GigabitEthernet1/0/3,  "
+        "Port ID (outgoing port): GigabitEthernet1/0/4\n"
+    )
+    assert _run_redundancy(monkeypatch, tmp_path, two_uplinks) == 0
+    assert (tmp_path / "out_summary.csv").is_file()

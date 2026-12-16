@@ -399,8 +399,8 @@ def _run_one(args, controller, multiple):
         else:
             print("All audited devices meet the minimum uplink count.")
 
-        # Non-zero exit if any FAIL (useful for CI / wrappers)
-        return 1 if fails else 0
+        # 2 = findings, as in the other audits; 1 is reserved for "could not run"
+        return 2 if fails else 0
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
