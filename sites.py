@@ -14,7 +14,7 @@ import json
 
 import requests
 
-from config import sites_url, verify_ssl
+import config
 
 # Site list pagination (offset is 1-based, same family of Intent APIs)
 max_limit = 500
@@ -94,7 +94,7 @@ def parse_building(site):
     }
 
 
-def get_sites(token, site_type=None, name=None, site_id=None):
+def get_sites(token, site_type=None, name=None, site_id=None, controller=None):
     """
     List sites with optional filters (paginated).
 
@@ -107,6 +107,7 @@ def get_sites(token, site_type=None, name=None, site_id=None):
     Returns:
         list[dict]: raw site objects from the API
     """
+    controller = config.resolve_controller(controller)
     headers = _auth_headers(token)
     offset = 1
     limit = max_limit
@@ -123,10 +124,10 @@ def get_sites(token, site_type=None, name=None, site_id=None):
 
         try:
             response = requests.get(
-                sites_url,
+                controller.sites_url,
                 headers=headers,
                 params=params,
-                verify=verify_ssl,
+                verify=controller.verify_ssl,
             )
             response.raise_for_status()
             data = response.json()
@@ -150,9 +151,9 @@ def get_sites(token, site_type=None, name=None, site_id=None):
     return sites
 
 
-def get_buildings(token):
+def get_buildings(token, controller=None):
     """Return normalized building dicts for all buildings in the hierarchy."""
-    raw = get_sites(token, site_type="building")
+    raw = get_sites(token, site_type="building", controller=controller)
     buildings = []
     for site in raw:
         parsed = parse_building(site)
@@ -194,7 +195,7 @@ def build_update_payload(
     }
 
 
-def update_building(token, site_id, payload, run_sync=True, timeout=60):
+def update_building(token, site_id, payload, run_sync=True, timeout=60, controller=None):
     """
     PUT /dna/intent/api/v1/site/{siteId}
 
@@ -208,7 +209,8 @@ def update_building(token, site_id, payload, run_sync=True, timeout=60):
     Returns:
         dict: Parsed JSON body from the API
     """
-    url = f"{sites_url}/{site_id}"
+    controller = config.resolve_controller(controller)
+    url = f"{controller.sites_url}/{site_id}"
     extra = {
         # Required by the OpenAPI for this operation
         "__persistbapioutput": "true",
@@ -224,7 +226,7 @@ def update_building(token, site_id, payload, run_sync=True, timeout=60):
             url,
             headers=headers,
             data=json.dumps(payload),
-            verify=verify_ssl,
+            verify=controller.verify_ssl,
         )
         response.raise_for_status()
         if not response.text:

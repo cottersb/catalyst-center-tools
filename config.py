@@ -9,33 +9,35 @@ Keys present in `.env` replace the process environment. A saved file is the
 controller the next run uses, even when the launcher still holds an old IP.
 Keys the file does not set still come from the environment, so CI can inject
 secrets without a file.
+
+More than one controller lives in `controllers.env` (also gitignored). Each
+block is one location. Tools then take `--controller NAME` or `--all`.
 """
 
+import base64
 import os
+import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 
-def _load_env_file(path=None):
+class ControllerConfigError(Exception):
+    """A controller block or the environment is missing a required setting."""
+
+
+class ControllerSelectionError(Exception):
+    """The requested controller names are not in the configured list."""
+
+
+def _parse_env_lines(lines):
     """
-    Load KEY=VALUE pairs from a .env file, replacing any value already set.
+    Parse KEY=VALUE lines into a dict.
 
     Supports blank lines, # comments, and optional single/double quotes.
     Does not implement variable expansion or multiline values.
     """
-    if path is None:
-        path = Path(__file__).resolve().parent / ".env"
-    else:
-        path = Path(path)
-
-    if not path.is_file():
-        return
-
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return
-
-    for raw_line in text.splitlines():
+    data = {}
+    for raw_line in lines:
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
@@ -52,63 +54,463 @@ def _load_env_file(path=None):
         value = value.strip()
         if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
             value = value[1:-1]
+        data[key] = value
+    return data
 
+
+def _load_env_file(path=None):
+    """
+    Load KEY=VALUE pairs from a .env file, replacing any value already set.
+    """
+    if path is None:
+        path = Path(__file__).resolve().parent / ".env"
+    else:
+        path = Path(path)
+
+    if not path.is_file():
+        return
+
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return
+
+    for key, value in _parse_env_lines(text.splitlines()).items():
         # The saved file wins over a stale value injected by the launcher.
         os.environ[key] = value
 
-
-_load_env_file()
-
-# Catalyst Center information (read from environment variables once)
-ip_add = os.getenv("CATALYST_IP")
-if ip_add:
-    print(f"Catalyst Center: {ip_add}")
-port = int(os.getenv("CATALYST_PORT", "443"))
-
-# Base URL for all endpoints
-base_url = f"https://{ip_add}:{port}"
-
-# API endpoints (read from env vars or construct from base_url)
-auth_url = f"{base_url}/dna/system/api/v1/auth/token"
-devices_url = f"{base_url}/dna/intent/api/v1/network-device"
-# Chassis modules (PSU, fans, line cards). Query deviceId is required.
-# GET /dna/intent/api/v1/network-device/module
-modules_url = f"{devices_url}/module"
-# Force inventory resync (PUT body = list of device UUIDs)
-devices_sync_url = f"{base_url}/dna/intent/api/v1/network-device/sync"
-commands_url = f"{base_url}/dna/intent/api/v1/network-device-poller/cli/read-request"
-# Sites (2.3.7.9 Intent API — Get Site / Update Site)
-sites_url = f"{base_url}/dna/intent/api/v1/site"
-# Built-in report templates (view groups) and report runs
-view_groups_url = f"{base_url}/dna/intent/api/v1/data/view-groups"
-reports_url = f"{base_url}/dna/intent/api/v1/data/reports"
-
-# Task and file endpoints
-task_base_url = f"{base_url}/api/v1/task"
-file_base_url = f"{base_url}/api/v1/file"
-
-# Authentication header (provide the full header value via env var)
-# Example: export CATALYST_AUTH_HEADER='Basic <base64creds>'
-auth_header = os.getenv("CATALYST_AUTH_HEADER")
 
 def _env_bool(name, default="false"):
     """Parse a truthy env string (true/1/yes); missing uses default."""
     return os.getenv(name, default).lower() in ("true", "1", "yes")
 
 
-# Default settings
-# When false, requests use verify=False (common for IP hosts with FQDN certs).
-# urllib3 then emits InsecureRequestWarning on every call unless suppressed.
-verify_ssl = _env_bool("CATALYST_VERIFY_SSL", "false")
+def _bool_value(value, default=False):
+    if value is None or str(value).strip() == "":
+        return default
+    return str(value).strip().lower() in ("true", "1", "yes")
+
+
+def _basic_auth_header(username, password):
+    raw = f"{username}:{password}".encode("utf-8")
+    return "Basic " + base64.b64encode(raw).decode("ascii")
+
+
+def _split_blocks(text):
+    """Split a controllers file on blank lines. Comment-only lines stay in the block."""
+    blocks = []
+    current = []
+    for line in text.splitlines():
+        if not line.strip():
+            if current:
+                blocks.append(current)
+                current = []
+            continue
+        current.append(line)
+    if current:
+        blocks.append(current)
+    return blocks
+
+
+@dataclass(frozen=True)
+class Controller:
+    """One Catalyst Center: host, credentials, and the Intent API URLs."""
+
+    name: str
+    ip: str
+    port: int
+    auth_header: str
+    verify_ssl: bool
+
+    @property
+    def base_url(self):
+        return f"https://{self.ip}:{self.port}"
+
+    @property
+    def auth_url(self):
+        return f"{self.base_url}/dna/system/api/v1/auth/token"
+
+    @property
+    def devices_url(self):
+        return f"{self.base_url}/dna/intent/api/v1/network-device"
+
+    @property
+    def modules_url(self):
+        return f"{self.devices_url}/module"
+
+    @property
+    def devices_sync_url(self):
+        return f"{self.base_url}/dna/intent/api/v1/network-device/sync"
+
+    @property
+    def commands_url(self):
+        return f"{self.base_url}/dna/intent/api/v1/network-device-poller/cli/read-request"
+
+    @property
+    def sites_url(self):
+        return f"{self.base_url}/dna/intent/api/v1/site"
+
+    @property
+    def view_groups_url(self):
+        return f"{self.base_url}/dna/intent/api/v1/data/view-groups"
+
+    @property
+    def reports_url(self):
+        return f"{self.base_url}/dna/intent/api/v1/data/reports"
+
+    @property
+    def task_base_url(self):
+        return f"{self.base_url}/api/v1/task"
+
+    @property
+    def file_base_url(self):
+        return f"{self.base_url}/api/v1/file"
+
+
+def _auth_header_from_mapping(data):
+    """
+    Auth header from a block or the environment.
+
+    CATALYST_AUTH_HEADER wins when it is set. Otherwise username and password
+    are encoded as Basic. Returns None when neither form is present.
+    """
+    header = (data.get("CATALYST_AUTH_HEADER") or "").strip()
+    if header:
+        return header
+    username = (data.get("CATALYST_USERNAME") or "").strip()
+    password = data.get("CATALYST_PASSWORD")
+    if username and password is not None and str(password) != "":
+        return _basic_auth_header(username, password)
+    return None
+
+
+def _missing_credential_field(data):
+    """Field name to report when a block has no usable credential. Never the value."""
+    username = (data.get("CATALYST_USERNAME") or "").strip()
+    password = data.get("CATALYST_PASSWORD")
+    has_password = password is not None and str(password) != ""
+    if username and not has_password:
+        return "CATALYST_PASSWORD"
+    if has_password and not username:
+        return "CATALYST_USERNAME"
+    return "CATALYST_AUTH_HEADER or CATALYST_USERNAME and CATALYST_PASSWORD"
+
+
+def _label_for(data, index):
+    name = (data.get("NAME") or "").strip()
+    ip = (data.get("CATALYST_IP") or "").strip()
+    if name:
+        return name
+    if ip:
+        return ip
+    return f"block {index}"
+
+
+def _valid_name(name):
+    if not name or name in (".", ".."):
+        return False
+    if "/" in name or "\\" in name:
+        return False
+    return True
+
+
+def controllers_from_text(text):
+    """
+    Build controllers from a controllers.env body.
+
+    A blank line separates locations. Raises ControllerConfigError without
+    including passwords or auth header values.
+    """
+    parsed = []
+    for lines in _split_blocks(text):
+        data = _parse_env_lines(lines)
+        if data:
+            parsed.append(data)
+    if not parsed:
+        raise ControllerConfigError("controllers file has no locations")
+
+    multiple = len(parsed) > 1
+    controllers = []
+    seen = set()
+    for index, data in enumerate(parsed, start=1):
+        label = _label_for(data, index)
+        ip = (data.get("CATALYST_IP") or "").strip()
+        if not ip:
+            raise ControllerConfigError(f"{label}: missing CATALYST_IP")
+
+        name = (data.get("NAME") or "").strip()
+        if not name:
+            if multiple:
+                raise ControllerConfigError(f"{label}: missing NAME")
+            name = ip
+        if not _valid_name(name):
+            raise ControllerConfigError(f"{label}: invalid NAME")
+        if name in seen:
+            raise ControllerConfigError(f"duplicate controller name {name}")
+        seen.add(name)
+
+        raw_port = data.get("CATALYST_PORT")
+        if raw_port is None or str(raw_port).strip() == "":
+            port = 443
+        else:
+            try:
+                port = int(str(raw_port).strip())
+            except ValueError:
+                raise ControllerConfigError(f"{name}: invalid CATALYST_PORT")
+
+        header = _auth_header_from_mapping(data)
+        if not header:
+            missing = _missing_credential_field(data)
+            raise ControllerConfigError(f"{name}: missing {missing}")
+
+        verify_ssl = _bool_value(data.get("CATALYST_VERIFY_SSL"), default=False)
+        controllers.append(Controller(
+            name=name,
+            ip=ip,
+            port=port,
+            auth_header=header,
+            verify_ssl=verify_ssl,
+        ))
+    return controllers
+
+
+def controller_from_environ():
+    """One controller from CATALYST_* in the process environment (after .env)."""
+    ip = os.getenv("CATALYST_IP")
+    port = int(os.getenv("CATALYST_PORT", "443"))
+    name = (ip or "").strip() or "default"
+    data = {
+        "CATALYST_AUTH_HEADER": os.getenv("CATALYST_AUTH_HEADER") or "",
+        "CATALYST_USERNAME": os.getenv("CATALYST_USERNAME") or "",
+        "CATALYST_PASSWORD": os.getenv("CATALYST_PASSWORD"),
+    }
+    # Password may be unset. Treat a missing env var as absent, not empty.
+    if os.getenv("CATALYST_PASSWORD") is None:
+        data.pop("CATALYST_PASSWORD")
+    return Controller(
+        name=name,
+        ip=ip,
+        port=port,
+        auth_header=_auth_header_from_mapping(data),
+        verify_ssl=_env_bool("CATALYST_VERIFY_SSL", "false"),
+    )
+
+
+def controllers_file_path(path=None):
+    """Explicit path, else CATALYST_CONTROLLERS_FILE, else ./controllers.env."""
+    if path is not None:
+        return Path(path)
+    env_path = os.getenv("CATALYST_CONTROLLERS_FILE")
+    if env_path:
+        return Path(env_path)
+    return Path(__file__).resolve().parent / "controllers.env"
+
+
+def load_controllers(path=None):
+    """
+    Locations from controllers.env when that file exists.
+
+    Otherwise one controller from the process environment. An explicit path
+    is always read. Pass a path that is not a file and this raises.
+    """
+    if path is not None:
+        file_path = Path(path)
+        if not file_path.is_file():
+            raise ControllerConfigError(f"controllers file not found: {file_path}")
+        try:
+            text = file_path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ControllerConfigError(f"controllers file not readable: {file_path}") from exc
+        return controllers_from_text(text)
+
+    file_path = controllers_file_path()
+    if not file_path.is_file():
+        return [controller_from_environ()]
+    try:
+        text = file_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ControllerConfigError(f"controllers file not readable: {file_path}") from exc
+    return controllers_from_text(text)
+
+
+def resolve_controller(controller=None):
+    """The controller argument, or the process default."""
+    if controller is None:
+        return active
+    return controller
+
+
+def _controller_names(controllers):
+    return ", ".join(controller.name for controller in controllers)
+
+
+def _select_names(controllers, names):
+    by_name = {controller.name: controller for controller in controllers}
+    selected = []
+    seen = set()
+    for name in names:
+        if name not in by_name:
+            known = _controller_names(controllers)
+            raise ControllerSelectionError(
+                f"Unknown controller {name!r}. Known controllers: {known}."
+            )
+        if name in seen:
+            continue
+        seen.add(name)
+        selected.append(by_name[name])
+    return selected
+
+
+def select_controllers(controllers=None, *, names=None, all_controllers=False, allow_all=True):
+    """
+    Choose which configured controllers a command runs against.
+
+    One configured controller runs as-is. Several require --controller and/or
+    --all. --controller with --all keeps only the named subset. allow_all
+    is false for tools that must stay on a single controller.
+    """
+    if controllers is None:
+        controllers = load_controllers()
+    if not controllers:
+        raise ControllerSelectionError("No Catalyst Center controllers are configured.")
+
+    if names and all_controllers:
+        return _select_names(controllers, names)
+
+    if names:
+        if not allow_all and len(names) != 1:
+            raise ControllerSelectionError(
+                "Pass a single --controller NAME. "
+                f"Known controllers: {_controller_names(controllers)}."
+            )
+        return _select_names(controllers, names)
+
+    if all_controllers:
+        if not allow_all:
+            raise ControllerSelectionError(
+                "Pass --controller NAME. "
+                f"Known controllers: {_controller_names(controllers)}."
+            )
+        return list(controllers)
+
+    if len(controllers) == 1:
+        return list(controllers)
+
+    hint = "--controller NAME or --all" if allow_all else "--controller NAME"
+    raise ControllerSelectionError(
+        f"Multiple controllers are configured ({_controller_names(controllers)}). "
+        f"Pass {hint}."
+    )
+
+
+def add_controller_arguments(parser, *, allow_all=True):
+    """Add --controller and, for read-only tools, --all."""
+    parser.add_argument(
+        "--controller",
+        action="append",
+        default=None,
+        metavar="NAME",
+        help=(
+            "Location name from controllers.env. Repeat for more than one. "
+            "Optional when only one controller is configured."
+        ),
+    )
+    if allow_all:
+        parser.add_argument(
+            "--all",
+            action="store_true",
+            help="Run every location in controllers.env.",
+        )
+
+
+def location_output_base(base, controller, multiple):
+    """Prefix the file name when a run covers more than one location."""
+    if not multiple:
+        return base
+    path = Path(base)
+    return str(path.with_name(f"{controller.name}_{path.name}"))
+
+
+def worst_status(current, new):
+    """Prefer a hard failure (anything other than 0 or 2), then findings (2)."""
+    def rank(code):
+        if code == 0:
+            return 0
+        if code == 2:
+            return 1
+        return 2
+
+    if rank(new) > rank(current):
+        return new
+    return current
+
+
+def run_for_controllers(args, run_one, *, allow_all=True):
+    """
+    Run run_one(args, controller, multiple) for each selected controller.
+
+    A failure on one location is reported and the rest still run. The return
+    value is the worst status from those runs.
+    """
+    try:
+        selected = select_controllers(
+            names=getattr(args, "controller", None),
+            all_controllers=bool(getattr(args, "all", False)),
+            allow_all=allow_all,
+        )
+    except (ControllerConfigError, ControllerSelectionError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    multiple = len(selected) > 1
+    status = 0
+    for controller in selected:
+        print(f"Controller {controller.name} ({controller.ip})")
+        try:
+            code = run_one(args, controller, multiple)
+        except Exception as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            code = 1
+        status = worst_status(status, 0 if code is None else code)
+    return status
+
+
+_load_env_file()
+
+_controllers_path = controllers_file_path()
+_using_controllers_file = _controllers_path.is_file()
+active = load_controllers()[0]
+
+# Module-level names match the default controller at import. HTTP helpers
+# take a controller argument and read URLs from that object at call time.
+ip_add = active.ip
+port = active.port
+base_url = active.base_url
+auth_url = active.auth_url
+devices_url = active.devices_url
+modules_url = active.modules_url
+devices_sync_url = active.devices_sync_url
+commands_url = active.commands_url
+sites_url = active.sites_url
+view_groups_url = active.view_groups_url
+reports_url = active.reports_url
+task_base_url = active.task_base_url
+file_base_url = active.file_base_url
+auth_header = active.auth_header
+verify_ssl = active.verify_ssl
+
+if not _using_controllers_file and ip_add:
+    print(f"Catalyst Center: {ip_add}")
 
 # Silence per-request "Unverified HTTPS request" warnings when verification
 # is disabled. Default true so script output is usable. Set the env var to
-# false to show the warnings again.
+# false to show the warnings again. This flag stays process-global.
 suppress_insecure_ssl_warning = _env_bool(
     "CATALYST_SUPPRESS_INSECURE_SSL_WARNING", "true"
 )
+_env_verify_ssl = _env_bool("CATALYST_VERIFY_SSL", "false")
 
-if not verify_ssl and suppress_insecure_ssl_warning:
+if not _env_verify_ssl and suppress_insecure_ssl_warning:
     try:
         import urllib3
 

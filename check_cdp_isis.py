@@ -40,6 +40,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import config
 from auth import get_token
 from devices import _device_uuid, get_all_devices
 from run_commands import (
@@ -612,22 +613,22 @@ def build_parser():
         metavar="N",
         help="How many resync+retry rounds after the first run (default: 1)",
     )
+    config.add_controller_arguments(p)
     return p
 
 
-def main(argv=None):
-    args = build_parser().parse_args(argv)
+def _run_one(args, controller, multiple):
     markers = parse_markers(args.markers)
 
     try:
-        token = get_token()
+        token = get_token(controller)
     except Exception as e:
         print(f"Error obtaining token: {e}", file=sys.stderr)
         return 1
 
     try:
         print("Fetching devices from Catalyst Center...")
-        all_devices = get_all_devices(token)
+        all_devices = get_all_devices(token, controller=controller)
         scoped = filter_scoped_devices(all_devices, markers)
         print(
             f"Inventory: {len(all_devices)} device(s); "
@@ -659,6 +660,7 @@ def main(argv=None):
             max_retries=max_retries,
             resync_wait=args.resync_wait,
             uuid_to_device=uuid_to_device,
+            controller=controller,
         )
 
         if not records:
@@ -673,7 +675,11 @@ def main(argv=None):
         )
 
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        base = args.output or f"cdp_isis_gaps_{ts}"
+        base = config.location_output_base(
+            args.output or f"cdp_isis_gaps_{ts}",
+            controller,
+            multiple,
+        )
         gaps_path = f"{base}.csv"
         summary_path = f"{base}_summary.csv"
 
@@ -712,6 +718,11 @@ def main(argv=None):
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    return config.run_for_controllers(args, _run_one)
 
 
 if __name__ == "__main__":

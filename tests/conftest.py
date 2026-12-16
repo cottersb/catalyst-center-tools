@@ -1,5 +1,11 @@
 import json
+import os
 import uuid
+
+# Loader tests pass an explicit path. Do not read a real controllers.env.
+os.environ["CATALYST_CONTROLLERS_FILE"] = (
+    "/tmp/catalyst-center-tools-pytest-no-controllers"
+)
 
 import pytest
 import requests

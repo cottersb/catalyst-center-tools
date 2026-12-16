@@ -28,6 +28,7 @@ build/
 .env
 .env.local
 .env.*.local
+controllers.env
 
 # Test / tool caches
 .pytest_cache/

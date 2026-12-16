@@ -17,6 +17,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import config
 from auth import get_token
 from device_power import (
     attach_inventory,
@@ -163,17 +164,13 @@ def build_parser():
         default=600,
         help="Seconds to wait for the report execution (default: 600)",
     )
+    config.add_controller_arguments(parser)
     return parser
 
 
-def main(argv=None):
-    args = build_parser().parse_args(argv)
-    if not HAS_OPENPYXL:
-        print("openpyxl is required to write the Excel report", file=sys.stderr)
-        return 1
-
+def _run_one(args, controller, multiple):
     try:
-        token = get_token()
+        token = get_token(controller)
     except Exception as e:
         print(f"Error obtaining token: {e}", file=sys.stderr)
         return 1
@@ -183,6 +180,7 @@ def main(argv=None):
             token,
             site=args.site,
             timeout=args.timeout,
+            controller=controller,
         )
         if isinstance(columns, dict):
             usage_name = columns.get("usage") or ""
@@ -202,7 +200,9 @@ def main(argv=None):
             budget_name=budget_name,
             consumed_name=consumed_name,
         )
-        headers, rows = attach_inventory(headers, rows, devices, token, psu_cache)
+        headers, rows = attach_inventory(
+            headers, rows, devices, token, psu_cache, controller=controller
+        )
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
@@ -212,13 +212,25 @@ def main(argv=None):
         return 0
 
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    base = args.output or f"switch_power_{ts}"
+    base = config.location_output_base(
+        args.output or f"switch_power_{ts}",
+        controller,
+        multiple,
+    )
     path = Path(f"{base}.xlsx")
     if not export_xlsx(headers, rows, path):
         print("openpyxl is required to write the Excel report", file=sys.stderr)
         return 1
     print(f"Wrote {len(rows)} row(s) to {path}")
     return 0
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    if not HAS_OPENPYXL:
+        print("openpyxl is required to write the Excel report", file=sys.stderr)
+        return 1
+    return config.run_for_controllers(args, _run_one)
 
 
 if __name__ == "__main__":

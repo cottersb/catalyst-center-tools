@@ -8,7 +8,7 @@ import time
 
 import requests
 
-from config import file_base_url, task_base_url, verify_ssl
+import config
 
 
 def _auth_headers(token):
@@ -19,7 +19,7 @@ def _auth_headers(token):
     }
 
 
-def get_task_by_id(task_id, token, max_retries=30, poll_interval=1, max_interval=30):
+def get_task_by_id(task_id, token, max_retries=30, poll_interval=1, max_interval=30, controller=None):
     """
     Poll task status until completion or max retries reached.
 
@@ -36,15 +36,16 @@ def get_task_by_id(task_id, token, max_retries=30, poll_interval=1, max_interval
     Raises:
         Exception: If polling fails or task does not complete in time
     """
+    controller = config.resolve_controller(controller)
     headers = _auth_headers(token)
-    task_url = f"{task_base_url}/{task_id}"
+    task_url = f"{controller.task_base_url}/{task_id}"
 
     for attempt in range(max_retries):
         try:
             response = requests.get(
                 task_url,
                 headers=headers,
-                verify=verify_ssl,
+                verify=controller.verify_ssl,
             )
             response.raise_for_status()
             task_data = response.json()
@@ -71,15 +72,16 @@ def get_task_by_id(task_id, token, max_retries=30, poll_interval=1, max_interval
     )
 
 
-def wait_for_task(task_id, token, timeout=120.0, poll_interval=5.0):
+def wait_for_task(task_id, token, timeout=120.0, poll_interval=5.0, controller=None):
     """
     Wait for task completion; return progress string or None on failure/timeout.
 
     Matches the control flow of the working catalystcentersdk script, using
     raw REST instead of the SDK.
     """
+    controller = config.resolve_controller(controller)
     headers = _auth_headers(token)
-    task_url = f"{task_base_url}/{task_id}"
+    task_url = f"{controller.task_base_url}/{task_id}"
     start = time.monotonic()
 
     while time.monotonic() - start < timeout:
@@ -87,7 +89,7 @@ def wait_for_task(task_id, token, timeout=120.0, poll_interval=5.0):
             response = requests.get(
                 task_url,
                 headers=headers,
-                verify=verify_ssl,
+                verify=controller.verify_ssl,
             )
             response.raise_for_status()
             task_obj = response.json().get("response", {})
@@ -129,7 +131,7 @@ def extract_file_id(progress):
         return None
 
 
-def download_task_results(file_id, token):
+def download_task_results(file_id, token, controller=None):
     """
     Download task results by file ID.
 
@@ -143,14 +145,15 @@ def download_task_results(file_id, token):
     Raises:
         Exception: If download fails
     """
+    controller = config.resolve_controller(controller)
     headers = _auth_headers(token)
-    file_url = f"{file_base_url}/{file_id}"
+    file_url = f"{controller.file_base_url}/{file_id}"
 
     try:
         response = requests.get(
             file_url,
             headers=headers,
-            verify=verify_ssl,
+            verify=controller.verify_ssl,
         )
         response.raise_for_status()
         try:
@@ -165,7 +168,7 @@ def download_task_results(file_id, token):
         raise Exception(f"Failed to parse results: {str(e)}")
 
 
-def download_and_parse_file(file_id, token):
+def download_and_parse_file(file_id, token, controller=None):
     """
     Download and parse a command-runner result file.
 
@@ -173,7 +176,7 @@ def download_and_parse_file(file_id, token):
     """
     try:
         print(f"Downloading file with ID: {file_id}")
-        parsed = download_task_results(file_id, token)
+        parsed = download_task_results(file_id, token, controller=controller)
         count = len(parsed) if isinstance(parsed, list) else 1
         print(f"Successfully downloaded and parsed file with {count} device record(s)")
         return parsed
@@ -182,7 +185,7 @@ def download_and_parse_file(file_id, token):
         return None
 
 
-def poll_task_completion(task_id, token, max_retries=30, poll_interval=1, max_interval=30):
+def poll_task_completion(task_id, token, max_retries=30, poll_interval=1, max_interval=30, controller=None):
     """
     Poll task and return results if successful (retry-based variant used by tests).
     """
@@ -192,6 +195,7 @@ def poll_task_completion(task_id, token, max_retries=30, poll_interval=1, max_in
         max_retries=max_retries,
         poll_interval=poll_interval,
         max_interval=max_interval,
+        controller=controller,
     )
 
     if task_obj.get("isError", False):
@@ -201,7 +205,7 @@ def poll_task_completion(task_id, token, max_retries=30, poll_interval=1, max_in
 
     file_id = extract_file_id(task_obj.get("progress"))
     if file_id:
-        results = download_task_results(file_id, token)
+        results = download_task_results(file_id, token, controller=controller)
         return {"task": task_obj, "results": results}
 
     progress_str = task_obj.get("progress", "{}")

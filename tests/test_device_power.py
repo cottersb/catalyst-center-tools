@@ -428,9 +428,13 @@ def _stub_report_submit(monkeypatch, report_id="rep-1"):
     monkeypatch.setattr(
         device_power,
         "find_poe_view",
-        lambda token: ({"viewGroupId": "g", "name": "Network Devices"}, {}, {"viewId": "v", "name": "PoE"}),
+        lambda token, **_kwargs: (
+            {"viewGroupId": "g", "name": "Network Devices"},
+            {},
+            {"viewId": "v", "name": "PoE"},
+        ),
     )
-    monkeypatch.setattr(device_power, "create_report", lambda token, body: report_id)
+    monkeypatch.setattr(device_power, "create_report", lambda token, body, **_kwargs: report_id)
 
 
 def test_download_accepts_json_and_retries_406(monkeypatch):
@@ -468,11 +472,11 @@ def test_failed_download_does_not_delete_report(monkeypatch, capsys):
     monkeypatch.setattr(
         device_power,
         "wait_for_execution",
-        lambda token, report_id, timeout: "exec-1",
+        lambda token, report_id, timeout, **_kwargs: "exec-1",
     )
     monkeypatch.setattr(device_power, "delete_report", lambda *args, **kwargs: deleted.append(args))
 
-    def fail_download(token, report_id, execution_id):
+    def fail_download(token, report_id, execution_id, **_kwargs):
         raise Exception("Failed to download PoE report: HTTP 406 Http Error Code:406")
 
     monkeypatch.setattr(device_power, "download_report_csv", fail_download)
@@ -490,7 +494,7 @@ def test_load_switch_psus_stops_between_devices(monkeypatch):
     calls = []
     stop = threading.Event()
 
-    def mock_load(token, device_id):
+    def mock_load(token, device_id, **_kwargs):
         calls.append(device_id)
         stop.set()
         return [], ""
@@ -510,11 +514,11 @@ def test_psus_load_while_report_waits(monkeypatch):
     started = threading.Event()
     _stub_report_submit(monkeypatch)
 
-    def wait(token, report_id, timeout):
+    def wait(token, report_id, timeout, **_kwargs):
         assert started.wait(2)
         return "exec-1"
 
-    def mock_load(token, device_id):
+    def mock_load(token, device_id, **_kwargs):
         started.set()
         return [{"name": "PSU 1", "productId": "PWR-C1-715WAC", "serialNumber": "PSU-SN", "operationalStateCode": "OK"}], ""
 
@@ -523,13 +527,13 @@ def test_psus_load_while_report_waits(monkeypatch):
     monkeypatch.setattr(
         device_power,
         "download_report_csv",
-        lambda token, report_id, execution_id: "Device Name,Management IP\na,10.1.1.1\n",
+        lambda token, report_id, execution_id, **_kwargs: "Device Name,Management IP\na,10.1.1.1\n",
     )
     monkeypatch.setattr(device_power, "delete_report", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         device_power,
         "get_all_devices",
-        lambda token: [
+        lambda token, **_kwargs: [
             _switch(),
             _switch(id="rtr-1", hostname="wan.lab", family="Routers", managementIpAddress="10.9.9.9"),
         ],
@@ -546,17 +550,21 @@ def test_report_failure_stops_prefetch(monkeypatch):
     deleted = []
     monkeypatch.setattr(device_power, "delete_report", lambda *args, **kwargs: deleted.append(args))
 
-    def wait(token, report_id, timeout):
+    def wait(token, report_id, timeout, **_kwargs):
         raise Exception("PoE report failed: boom")
 
-    def fake_load(token, devices, stop_event=None):
+    def fake_load(token, devices, stop_event=None, **_kwargs):
         assert stop_event is not None
         assert stop_event.wait(2)
         return {}
 
     monkeypatch.setattr(device_power, "wait_for_execution", wait)
     monkeypatch.setattr(device_power, "load_switch_psus", fake_load)
-    monkeypatch.setattr(device_power, "get_all_devices", lambda token: [_switch(), _switch(id="sw-2")])
+    monkeypatch.setattr(
+        device_power,
+        "get_all_devices",
+        lambda token, **_kwargs: [_switch(), _switch(id="sw-2")],
+    )
     try:
         collect_report_context("tok")
         raised = False
@@ -654,7 +662,7 @@ def test_export_xlsx_stores_number_columns_as_numbers(tmp_path):
 
 def test_main_writes_xlsx(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("power_report.get_token", lambda: "tok")
+    monkeypatch.setattr("power_report.get_token", lambda *args, **kwargs: "tok")
     csv_text = (
         "Device Name,Management IP,Power Budget,Power Consumed,Power Usage(%)\n"
         "bldg-EN-access.lab,10.1.1.1,925,120.5,13\n"
@@ -666,7 +674,7 @@ def test_main_writes_xlsx(monkeypatch, tmp_path):
         "operationalStateCode": "OK",
     }], "")}
 
-    def mock_collect(token, site="Global", timeout=600, name=None):
+    def mock_collect(token, site="Global", timeout=600, name=None, **_kwargs):
         assert site == "Global/Lab"
         return csv_text, "Power Usage(%)", [_switch()], cache
 
@@ -687,3 +695,41 @@ def test_main_writes_xlsx(monkeypatch, tmp_path):
     assert row["psu_count"] == 1
     assert row["psu_pid"] == "1 x PWR-C1-715WAC"
     assert "PSU-SN" in row["psus"]
+
+
+def test_main_prefixes_each_controller_and_continues(monkeypatch, tmp_path):
+    from config import Controller
+
+    austin = Controller("austin", "10.1.1.1", 443, "Basic YQ==", False)
+    dallas = Controller("dallas", "10.2.2.2", 443, "Basic Yg==", False)
+    monkeypatch.setattr("config.load_controllers", lambda path=None: [austin, dallas])
+    seen = []
+
+    def fake_token(controller=None):
+        seen.append(controller.name)
+        if controller.name == "austin":
+            raise Exception("auth failed")
+        return "tok"
+
+    monkeypatch.setattr("power_report.get_token", fake_token)
+    csv_text = (
+        "Device Name,Management IP,Power Budget,Power Consumed,Power Usage(%)\n"
+        "bldg-EN-access.lab,10.1.1.1,925,120.5,13\n"
+    )
+
+    def mock_collect(token, site="Global", timeout=600, name=None, controller=None):
+        return (
+            csv_text,
+            {"usage": "Power Usage(%)", "budget": "Power Budget", "consumed": "Power Consumed"},
+            [],
+            {},
+        )
+
+    monkeypatch.setattr("power_report.collect_report_context", mock_collect)
+    monkeypatch.chdir(tmp_path)
+    rc = main(["--all", "-o", "site_power"])
+    assert rc == 1
+    assert seen == ["austin", "dallas"]
+    assert (tmp_path / "dallas_site_power.xlsx").is_file()
+    assert not (tmp_path / "austin_site_power.xlsx").exists()
+    assert not (tmp_path / "site_power.xlsx").exists()

@@ -51,13 +51,28 @@ cp .env.example .env
 |----------|-------------|
 | `CATALYST_IP` | Controller hostname or IP |
 | `CATALYST_PORT` | Port (default `443`) |
-| `CATALYST_AUTH_HEADER` | Full `Authorization` value, e.g. `Basic <base64>` |
+| `CATALYST_AUTH_HEADER` | Full `Authorization` value, e.g. `Basic <base64>`. Used as-is when set |
+| `CATALYST_USERNAME` / `CATALYST_PASSWORD` | Used to build a Basic header when `CATALYST_AUTH_HEADER` is not set |
 | `CATALYST_VERIFY_SSL` | `true` / `false` (default `false`; use `false` when connecting by IP with a cert issued for an FQDN) |
 | `CATALYST_SUPPRESS_INSECURE_SSL_WARNING` | `true` / `false` (default `true`; silences urllib3 “Unverified HTTPS request” warnings when verify is off. Set `false` to show them) |
 
-- **`.env` is gitignored** — never commit real credentials.
-- A key in `.env` overrides the process environment (stdlib loader in `config.py`). Each run prints `Catalyst Center: <ip>`.
+- **`.env` and `controllers.env` are gitignored** — never commit real credentials.
+- A key in `.env` overrides the process environment (stdlib loader in `config.py`). A single-controller run prints `Catalyst Center: <ip>`.
 - CI and container installs can inject the same vars without a file. A variable is taken from the environment only when `.env` does not set it.
+
+### Several Catalyst Centers
+
+Copy `controllers.env.example` to `controllers.env`. A blank line separates locations. Each block has `NAME`, `CATALYST_IP`, and either `CATALYST_AUTH_HEADER` or `CATALYST_USERNAME` plus `CATALYST_PASSWORD`. When that file exists it is the full list; the host in `.env` is not also used.
+
+With one location, commands and output names stay the same. With more than one, pass `--controller NAME` (repeatable) or `--all`. If you pass neither, the tool exits before login and prints the location names. A run that selects more than one location prefixes each output file with that block's `NAME` (`austin_cdp_isis_gaps_<timestamp>.csv`), not the IP address. A failed login is reported for that location and the rest still run.
+
+`update_buildings.py` does not accept `--all`. Pass one `--controller NAME` when more than one location is configured.
+
+```bash
+python check_cdp_isis.py --all -o isis_gaps
+python power_report.py --controller austin --controller dallas
+python update_buildings.py export --controller austin
+```
 
 Create the Basic header:
 
@@ -159,7 +174,7 @@ check_redundancy.py
 power_report.py
 update_buildings.py
 get_token.py / mock_test.py
-buildings.csv.example / .env.example
+buildings.csv.example / .env.example / controllers.env.example
 tests/
 AGENTS.md          # conventions for AI/agent tooling (optional for humans)
 ```

@@ -1,8 +1,28 @@
-"""`.env` loading. Uses a temp file, never the developer's real `.env`."""
+"""`.env` loading and multi-controller selection. Temp files only."""
 
+import base64
 import os
 
+import pytest
+
 import config
+from auth import get_token
+from check_cdp_isis import build_parser as cdp_parser
+from check_redundancy import build_parser as redundancy_parser
+from config import (
+    Controller,
+    ControllerConfigError,
+    ControllerSelectionError,
+    controllers_from_text,
+    controller_from_environ,
+    load_controllers,
+    select_controllers,
+    worst_status,
+)
+from get_token import build_parser as token_parser
+from power_report import build_parser as power_parser
+from run_commands import build_parser as commands_parser
+from update_buildings import build_parser as buildings_parser
 
 
 def test_env_file_overrides_process_environment(monkeypatch, tmp_path):
@@ -25,3 +45,176 @@ def test_env_file_overrides_process_environment(monkeypatch, tmp_path):
     assert os.environ["CATALYST_IP"] == "10.9.9.9"
     assert os.environ["CATALYST_PORT"] == "8443"
     assert os.environ["CATALYST_AUTH_HEADER"] == "Basic abc"
+
+
+def _two_locations():
+    return "\n".join([
+        "NAME=austin",
+        "CATALYST_IP=10.1.1.1",
+        "CATALYST_USERNAME=admin",
+        "CATALYST_PASSWORD=change-me",
+        "",
+        "# second site keeps an explicit header",
+        "NAME=dallas",
+        "CATALYST_IP=10.2.2.2",
+        "CATALYST_PORT=8443",
+        "CATALYST_AUTH_HEADER=Basic ZGFsbGFz",
+        "CATALYST_USERNAME=ignored",
+        "CATALYST_PASSWORD=also-ignored",
+        "CATALYST_VERIFY_SSL=true",
+        "",
+    ])
+
+
+def test_controllers_file_builds_two_locations():
+    found = controllers_from_text(_two_locations())
+    assert [item.name for item in found] == ["austin", "dallas"]
+    assert [item.ip for item in found] == ["10.1.1.1", "10.2.2.2"]
+    expected = "Basic " + base64.b64encode(b"admin:change-me").decode("ascii")
+    assert found[0].auth_header == expected
+    assert found[0].port == 443
+    assert found[0].verify_ssl is False
+    assert found[1].auth_header == "Basic ZGFsbGFz"
+    assert found[1].port == 8443
+    assert found[1].verify_ssl is True
+    assert found[0].auth_url == "https://10.1.1.1:443/dna/system/api/v1/auth/token"
+    assert "also-ignored" not in found[1].auth_header
+
+
+def test_missing_credential_names_the_field_only():
+    text = "\n".join([
+        "NAME=austin",
+        "CATALYST_IP=10.1.1.1",
+        "CATALYST_PASSWORD=super-secret-value",
+    ])
+    with pytest.raises(ControllerConfigError) as exc:
+        controllers_from_text(text)
+    message = str(exc.value)
+    assert "austin" in message
+    assert "CATALYST_USERNAME" in message
+    assert "super-secret-value" not in message
+
+
+def test_single_block_name_defaults_to_host():
+    found = controllers_from_text("\n".join([
+        "CATALYST_IP=10.3.3.3",
+        "CATALYST_AUTH_HEADER=Basic abc",
+    ]))
+    assert found[0].name == "10.3.3.3"
+
+
+def test_load_controllers_reads_a_path_and_ignores_the_real_file(tmp_path):
+    path = tmp_path / "controllers.env"
+    path.write_text(_two_locations(), encoding="utf-8")
+    found = load_controllers(path)
+    assert [item.name for item in found] == ["austin", "dallas"]
+
+
+def test_missing_controllers_file_uses_the_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv("CATALYST_CONTROLLERS_FILE", str(tmp_path / "missing.env"))
+    monkeypatch.setenv("CATALYST_IP", "10.4.4.4")
+    monkeypatch.setenv("CATALYST_PORT", "443")
+    monkeypatch.setenv("CATALYST_AUTH_HEADER", "Basic from-env")
+    monkeypatch.delenv("CATALYST_USERNAME", raising=False)
+    monkeypatch.delenv("CATALYST_PASSWORD", raising=False)
+    found = load_controllers()
+    assert len(found) == 1
+    assert found[0].ip == "10.4.4.4"
+    assert found[0].auth_header == "Basic from-env"
+
+
+def test_environment_username_and_password_encode_basic(monkeypatch):
+    monkeypatch.delenv("CATALYST_AUTH_HEADER", raising=False)
+    monkeypatch.setenv("CATALYST_IP", "10.5.5.5")
+    monkeypatch.setenv("CATALYST_USERNAME", "admin")
+    monkeypatch.setenv("CATALYST_PASSWORD", "change-me")
+    found = controller_from_environ()
+    expected = "Basic " + base64.b64encode(b"admin:change-me").decode("ascii")
+    assert found.auth_header == expected
+
+
+def _pair():
+    return [
+        Controller("austin", "10.1.1.1", 443, "Basic YQ==", False),
+        Controller("dallas", "10.2.2.2", 443, "Basic Yg==", False),
+    ]
+
+
+def test_selection_defaults_and_filters():
+    one = [_pair()[0]]
+    assert select_controllers(one)[0].name == "austin"
+    with pytest.raises(ControllerSelectionError) as exc:
+        select_controllers(_pair())
+    assert "austin" in str(exc.value)
+    assert "--all" in str(exc.value)
+    assert [item.name for item in select_controllers(_pair(), all_controllers=True)] == [
+        "austin",
+        "dallas",
+    ]
+    chosen = select_controllers(_pair(), names=["dallas"])
+    assert [item.name for item in chosen] == ["dallas"]
+    both = select_controllers(_pair(), names=["austin"], all_controllers=True)
+    assert [item.name for item in both] == ["austin"]
+    with pytest.raises(ControllerSelectionError) as unknown:
+        select_controllers(_pair(), names=["missing"])
+    assert "dallas" in str(unknown.value)
+
+
+def test_write_tool_rejects_more_than_one_name():
+    with pytest.raises(ControllerSelectionError):
+        select_controllers(_pair(), names=["austin", "dallas"], allow_all=False)
+    with pytest.raises(ControllerSelectionError) as exc:
+        select_controllers(_pair(), allow_all=False)
+    assert "--all" not in str(exc.value)
+    assert "--controller" in str(exc.value)
+
+
+def test_worst_status_ranks_failure_over_findings():
+    assert worst_status(0, 2) == 2
+    assert worst_status(2, 0) == 2
+    assert worst_status(2, 1) == 1
+    assert worst_status(1, 2) == 1
+
+
+def test_audit_parsers_accept_controller_flags():
+    for build in (commands_parser, cdp_parser, redundancy_parser, power_parser, token_parser):
+        args = build().parse_args(["--all", "--controller", "austin", "--controller", "dallas"])
+        assert args.all is True
+        assert args.controller == ["austin", "dallas"]
+
+
+def test_update_buildings_has_controller_and_not_all():
+    args = buildings_parser().parse_args(["export", "--controller", "austin"])
+    assert args.controller == ["austin"]
+    with pytest.raises(SystemExit):
+        buildings_parser().parse_args(["export", "--all"])
+    with pytest.raises(SystemExit):
+        buildings_parser().parse_args(["apply", "-i", "buildings.csv", "--all"])
+
+
+def test_get_token_posts_to_the_controller(monkeypatch, capsys):
+    seen = {}
+
+    class Response:
+        text = '{"Token": "abc"}'
+
+        def raise_for_status(self):
+            return None
+
+    def fake_request(method, url, headers=None, data=None, verify=None):
+        seen["method"] = method
+        seen["url"] = url
+        seen["authorization"] = headers["Authorization"]
+        seen["verify"] = verify
+        return Response()
+
+    monkeypatch.setattr("auth.requests.request", fake_request)
+    controller = Controller("austin", "10.9.9.9", 8443, "Basic abc", False)
+    assert get_token(controller) == "abc"
+    assert seen["method"] == "POST"
+    assert seen["url"] == controller.auth_url
+    assert seen["authorization"] == "Basic abc"
+    assert seen["verify"] is False
+    captured = capsys.readouterr()
+    assert "abc" in captured.out
+    assert "Basic abc" not in captured.out

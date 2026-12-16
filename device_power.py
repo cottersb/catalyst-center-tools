@@ -26,7 +26,7 @@ import time
 
 import requests
 
-from config import devices_url, modules_url, reports_url, verify_ssl, view_groups_url
+import config
 from devices import _device_uuid, get_all_devices
 
 # Same page cap and 1-based offset as device inventory.
@@ -89,6 +89,7 @@ def _header_key(header):
 
 
 def _request(method, url, token, **kwargs):
+    controller = config.resolve_controller(kwargs.pop("controller", None))
     headers = _auth_headers(token)
     extra = kwargs.pop("headers", None)
     if extra:
@@ -102,7 +103,7 @@ def _request(method, url, token, **kwargs):
             method,
             url,
             headers=headers,
-            verify=verify_ssl,
+            verify=controller.verify_ssl,
             **kwargs,
         )
     except requests.exceptions.RequestException as e:
@@ -315,7 +316,7 @@ def format_psus(modules):
     return "\n".join(parts)
 
 
-def get_modules(token, device_id):
+def get_modules(token, device_id, controller=None):
     """
     Paginated modules for one device.
 
@@ -324,6 +325,7 @@ def get_modules(token, device_id):
     Raises:
         Exception: If the request fails or the body is not JSON.
     """
+    controller = config.resolve_controller(controller)
     if not device_id:
         raise Exception("device_id is required to list modules")
 
@@ -333,8 +335,9 @@ def get_modules(token, device_id):
     while True:
         response = _request(
             "GET",
-            modules_url,
+            controller.modules_url,
             token,
+            controller=controller,
             params={"deviceId": device_id, "offset": offset, "limit": max_limit},
         )
         data = _json_body(response, f"fetch modules for {device_id}")
@@ -352,7 +355,7 @@ def get_modules(token, device_id):
     return modules
 
 
-def get_equipment(token, device_id, equipment_type="PowerSupply"):
+def get_equipment(token, device_id, equipment_type="PowerSupply", controller=None):
     """
     Equipment of one type for one device.
 
@@ -361,14 +364,16 @@ def get_equipment(token, device_id, equipment_type="PowerSupply"):
     Raises:
         Exception: If the request fails or the body is not JSON.
     """
+    controller = config.resolve_controller(controller)
     if not device_id:
         raise Exception("device_id is required to list equipment")
 
-    url = f"{devices_url}/{device_id}/equipment"
+    url = f"{controller.devices_url}/{device_id}/equipment"
     response = _request(
         "GET",
         url,
         token,
+        controller=controller,
         params={"type": equipment_type},
     )
     data = _json_body(response, f"fetch {equipment_type} for {device_id}")
@@ -380,7 +385,7 @@ def get_equipment(token, device_id, equipment_type="PowerSupply"):
     return [item for item in items if isinstance(item, dict)]
 
 
-def load_psus(token, device_id):
+def load_psus(token, device_id, controller=None):
     """
     PSU rows for one device.
 
@@ -390,11 +395,12 @@ def load_psus(token, device_id):
     Returns:
         tuple[list[dict], str]: supplies, error (empty on success)
     """
+    controller = config.resolve_controller(controller)
     try:
-        supplies = get_equipment(token, device_id, "PowerSupply")
+        supplies = get_equipment(token, device_id, "PowerSupply", controller=controller)
     except Exception as equip_error:
         try:
-            modules = get_modules(token, device_id)
+            modules = get_modules(token, device_id, controller=controller)
         except Exception as module_error:
             return [], f"{equip_error}; modules {module_error}"
         supplies = power_supplies(modules)
@@ -407,19 +413,22 @@ def load_psus(token, device_id):
     return supplies, ""
 
 
-def _get_json(url, token, what):
-    response = _request("GET", url, token)
+def _get_json(url, token, what, controller=None):
+    response = _request("GET", url, token, controller=controller)
     return _json_body(response, what)
 
 
-def find_poe_view(token):
+def find_poe_view(token, controller=None):
     """
     Locate the Network Devices / PoE report view and its detail payload.
 
     Returns:
         tuple[dict, dict, dict]: view group, view summary, view details
     """
-    groups = _as_list(_get_json(view_groups_url, token, "list report view groups"))
+    controller = config.resolve_controller(controller)
+    groups = _as_list(_get_json(
+        controller.view_groups_url, token, "list report view groups", controller
+    ))
     group = _named(groups, "Network Devices")
     if not group:
         names = ", ".join(_named_labels(groups)) or "(none)"
@@ -430,9 +439,10 @@ def find_poe_view(token):
         raise Exception("Network Devices view group has no id")
 
     views_payload = _get_json(
-        f"{view_groups_url}/{group_id}",
+        f"{controller.view_groups_url}/{group_id}",
         token,
         "list views in Network Devices",
+        controller,
     )
     views = _as_list(views_payload)
     view = _named(views, "PoE")
@@ -445,9 +455,10 @@ def find_poe_view(token):
         raise Exception("PoE view has no id")
 
     details = _unwrap(_get_json(
-        f"{view_groups_url}/{group_id}/views/{view_id}",
+        f"{controller.view_groups_url}/{group_id}/views/{view_id}",
         token,
         "get PoE view details",
+        controller,
     ))
     if not details:
         details = view
@@ -647,8 +658,9 @@ def _named_label(item):
     return ""
 
 
-def create_report(token, body):
-    response = _request("POST", reports_url, token, json=body)
+def create_report(token, body, controller=None):
+    controller = config.resolve_controller(controller)
+    response = _request("POST", controller.reports_url, token, controller=controller, json=body)
     data = _json_body(response, "create PoE report")
     report_id = _first(data, "reportId")
     if not report_id:
@@ -678,7 +690,7 @@ def _execution_status(execution):
     )
 
 
-def wait_for_execution(token, report_id, timeout):
+def wait_for_execution(token, report_id, timeout, controller=None):
     """
     Poll report executions until one completes.
 
@@ -688,11 +700,12 @@ def wait_for_execution(token, report_id, timeout):
     Raises:
         Exception: On failure status or timeout.
     """
+    controller = config.resolve_controller(controller)
     deadline = time.monotonic() + timeout
-    url = f"{reports_url}/{report_id}/executions"
+    url = f"{controller.reports_url}/{report_id}/executions"
     last = "not started"
     while True:
-        data = _get_json(url, token, "list PoE report executions")
+        data = _get_json(url, token, "list PoE report executions", controller)
         executions = [item for item in _execution_list(data) if isinstance(item, dict)]
         if executions:
             current = executions[-1]
@@ -718,7 +731,7 @@ def _looks_like_csv(text):
     return "," in text and ("\n" in text or "\r" in text)
 
 
-def _csv_from_download(token, response):
+def _csv_from_download(token, response, controller=None):
     """CSV text from a download body. The gateway may label a CSV file as JSON."""
     content_type = _as_text(response.headers.get("Content-Type")).lower()
     try:
@@ -741,7 +754,7 @@ def _csv_from_download(token, response):
                 return data[key]
         embedded = _first(data, "downloadUrl") or _first(data, "url")
         if isinstance(embedded, str) and embedded.startswith("http"):
-            follow = _request("GET", embedded, token)
+            follow = _request("GET", embedded, token, controller=controller)
             if 200 <= follow.status_code < 300:
                 return follow.content.decode("utf-8-sig")
     if data is None and _looks_like_csv(text):
@@ -752,62 +765,68 @@ def _csv_from_download(token, response):
     )
 
 
-def download_report_csv(token, report_id, execution_id):
+def download_report_csv(token, report_id, execution_id, controller=None):
     """
     Download a completed execution. Returns CSV text.
 
     The report route produces application/json. Accept text/csv is rejected
     with HTTP 406. One retry uses */* and drops Content-Type.
     """
-    url = f"{reports_url}/{report_id}/executions/{execution_id}"
-    response = _request("GET", url, token, headers={"Accept": "application/json"})
+    controller = config.resolve_controller(controller)
+    url = f"{controller.reports_url}/{report_id}/executions/{execution_id}"
+    response = _request(
+        "GET", url, token, controller=controller, headers={"Accept": "application/json"}
+    )
     if response.status_code == 406:
         response = _request(
             "GET",
             url,
             token,
+            controller=controller,
             headers={"Accept": "*/*", "Content-Type": None},
         )
     if response.status_code < 200 or response.status_code >= 300:
         raise Exception(f"Failed to download PoE report: {_response_error(response)}")
-    return _csv_from_download(token, response)
+    return _csv_from_download(token, response, controller)
 
 
-def delete_report(token, report_id):
+def delete_report(token, report_id, controller=None):
     """Delete a one-shot report configuration. Raises on HTTP failure."""
-    url = f"{reports_url}/{report_id}"
-    response = _request("DELETE", url, token)
+    controller = config.resolve_controller(controller)
+    url = f"{controller.reports_url}/{report_id}"
+    response = _request("DELETE", url, token, controller=controller)
     if response.status_code in (200, 202, 204):
         return
     if response.status_code < 200 or response.status_code >= 300:
         raise Exception(f"Failed to delete PoE report {report_id}: {_response_error(response)}")
 
 
-def _submit_poe_report(token, site, name):
+def _submit_poe_report(token, site, name, controller=None):
     """Create the PoE report. Returns (report_id, watt column display names)."""
+    controller = config.resolve_controller(controller)
     site = (site or "Global").strip() or "Global"
-    group, _view, details = find_poe_view(token)
+    group, _view, details = find_poe_view(token, controller=controller)
     report_name = name or f"switch-power-{time.strftime('%Y%m%d%H%M%S')}"
     body = build_report_request(group, details, site, report_name)
     columns = _report_watt_columns(body["view"].get("fieldGroups"))
     if not columns["usage"]:
         columns["usage"] = usage_display_name(details)
     print(f"Submitting PoE report for site {site}...")
-    report_id = create_report(token, body)
+    report_id = create_report(token, body, controller=controller)
     print(f"PoE report id {report_id}")
     return report_id, columns
 
 
-def _delete_finished_report(token, report_id):
+def _delete_finished_report(token, report_id, controller=None):
     """Delete a report whose CSV is already in hand. Failure is a warning."""
     try:
-        delete_report(token, report_id)
+        delete_report(token, report_id, controller=controller)
         print(f"Deleted PoE report {report_id}")
     except Exception as e:
         print(f"Warning: could not delete PoE report {report_id}: {e}")
 
 
-def run_poe_report(token, site="Global", timeout=600, name=None):
+def run_poe_report(token, site="Global", timeout=600, name=None, controller=None):
     """
     Create the PoE report, wait, download CSV, then delete the configuration.
 
@@ -816,18 +835,19 @@ def run_poe_report(token, site="Global", timeout=600, name=None):
     Returns:
         tuple[str, str]: CSV text, usage-column display name from view metadata (may be empty)
     """
-    report_id, columns = _submit_poe_report(token, site, name)
+    controller = config.resolve_controller(controller)
+    report_id, columns = _submit_poe_report(token, site, name, controller=controller)
     try:
-        execution_id = wait_for_execution(token, report_id, timeout)
-        csv_text = download_report_csv(token, report_id, execution_id)
+        execution_id = wait_for_execution(token, report_id, timeout, controller=controller)
+        csv_text = download_report_csv(token, report_id, execution_id, controller=controller)
     except Exception as e:
         print(f"Left PoE report {report_id} in place: {e}")
         raise
-    _delete_finished_report(token, report_id)
+    _delete_finished_report(token, report_id, controller=controller)
     return csv_text, columns.get("usage") or ""
 
 
-def load_switch_psus(token, devices, stop_event=None):
+def load_switch_psus(token, devices, stop_event=None, controller=None):
     """
     PSU cache for inventory switches, in list order.
 
@@ -847,7 +867,7 @@ def load_switch_psus(token, devices, stop_event=None):
         uuid = _device_uuid(device)
         if not uuid:
             continue
-        supplies, error = load_psus(token, uuid)
+        supplies, error = load_psus(token, uuid, controller=controller)
         cache[uuid] = (supplies, error)
         label = _as_text(device.get("hostname")).strip() or uuid
         suffix = f" ({error})" if error else ""
@@ -856,7 +876,7 @@ def load_switch_psus(token, devices, stop_event=None):
     return cache
 
 
-def collect_report_context(token, site="Global", timeout=600, name=None):
+def collect_report_context(token, site="Global", timeout=600, name=None, controller=None):
     """
     Submit the PoE report, and while it runs load inventory and switch PSUs.
 
@@ -867,29 +887,34 @@ def collect_report_context(token, site="Global", timeout=600, name=None):
         tuple[str, dict, list, dict]: CSV text, watt-column display names, devices, PSU cache.
         The names dict has keys usage, budget, and consumed (each may be empty).
     """
-    report_id, columns = _submit_poe_report(token, site, name)
+    controller = config.resolve_controller(controller)
+    report_id, columns = _submit_poe_report(token, site, name, controller=controller)
     stop_event = threading.Event()
     holder = {"devices": [], "cache": {}, "error": None}
 
     def worker():
         try:
-            devices = get_all_devices(token)
+            devices = get_all_devices(token, controller=controller)
             holder["devices"] = devices
-            holder["cache"] = load_switch_psus(token, devices, stop_event)
+            holder["cache"] = load_switch_psus(
+                token, devices, stop_event, controller=controller
+            )
         except Exception as exc:
             holder["error"] = exc
 
     thread = threading.Thread(target=worker, name="switch-psu")
     thread.start()
     try:
-        execution_id = wait_for_execution(token, report_id, timeout)
-        csv_text = download_report_csv(token, report_id, execution_id)
+        execution_id = wait_for_execution(token, report_id, timeout, controller=controller)
+        csv_text = download_report_csv(
+            token, report_id, execution_id, controller=controller
+        )
     except Exception as e:
         stop_event.set()
         print(f"Left PoE report {report_id} in place: {e}")
         thread.join()
         raise
-    _delete_finished_report(token, report_id)
+    _delete_finished_report(token, report_id, controller=controller)
     thread.join()
     if holder["error"] is not None:
         raise holder["error"]
@@ -1226,7 +1251,7 @@ def _match_devices(row, headers, by_ip, by_host):
     return []
 
 
-def attach_inventory(headers, rows, devices, token, psu_cache=None):
+def attach_inventory(headers, rows, devices, token, psu_cache=None, controller=None):
     """
     Append platformId and PSU columns.
 
@@ -1236,6 +1261,7 @@ def attach_inventory(headers, rows, devices, token, psu_cache=None):
     Returns:
         tuple[list[str], list[dict]]
     """
+    controller = config.resolve_controller(controller)
     if psu_cache is None:
         psu_cache = {}
     by_ip, by_host = _index_devices(devices)
@@ -1281,7 +1307,7 @@ def attach_inventory(headers, rows, devices, token, psu_cache=None):
             if uuid in psu_cache:
                 found, error = psu_cache[uuid]
             else:
-                found, error = load_psus(token, uuid)
+                found, error = load_psus(token, uuid, controller=controller)
                 suffix = f" ({error})" if error else ""
                 present = sum(1 for module in found if psu_is_present(module))
                 print(f"{label or uuid}: {present} PSU(s), {len(found)} slot(s){suffix}")

@@ -7,7 +7,7 @@ import json
 
 import requests
 
-from config import devices_sync_url, devices_url, verify_ssl
+import config
 
 # Maximum number of devices returned by Catalyst Center per request
 max_limit = 500
@@ -18,7 +18,7 @@ def _device_uuid(device):
     return device.get("id") or device.get("instanceUuid")
 
 
-def get_all_devices(token):
+def get_all_devices(token, controller=None):
     """
     Retrieve all network devices from Catalyst Center (paginated).
 
@@ -27,6 +27,7 @@ def get_all_devices(token):
 
     Args:
         token (str): Authentication token
+        controller: Location to query. Defaults to config.active.
 
     Returns:
         list[dict]: Device records from the API
@@ -34,6 +35,7 @@ def get_all_devices(token):
     Raises:
         Exception: If fetching devices fails or none are found
     """
+    controller = config.resolve_controller(controller)
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json",
@@ -48,10 +50,10 @@ def get_all_devices(token):
         while True:
             params = {"offset": offset, "limit": limit}
             response = requests.get(
-                devices_url,
+                controller.devices_url,
                 headers=headers,
                 params=params,
-                verify=verify_ssl,
+                verify=controller.verify_ssl,
             )
             response.raise_for_status()
             data = response.json()
@@ -74,7 +76,7 @@ def get_all_devices(token):
         raise Exception(f"Failed to parse device response: {str(e)}")
 
 
-def get_all_device_uuids(token):
+def get_all_device_uuids(token, controller=None):
     """
     Retrieve all device UUIDs from Catalyst Center.
 
@@ -82,6 +84,7 @@ def get_all_device_uuids(token):
 
     Args:
         token (str): Authentication token
+        controller: Location to query. Defaults to config.active.
 
     Returns:
         list: List of device UUIDs
@@ -89,11 +92,11 @@ def get_all_device_uuids(token):
     Raises:
         Exception: If fetching devices fails
     """
-    devices = get_all_devices(token)
+    devices = get_all_devices(token, controller=controller)
     return [uuid for uuid in (_device_uuid(d) for d in devices) if uuid]
 
 
-def resync_devices(token, device_uuids, force_sync=True):
+def resync_devices(token, device_uuids, force_sync=True, controller=None):
     """
     Trigger inventory resync for the given device UUIDs.
 
@@ -114,6 +117,7 @@ def resync_devices(token, device_uuids, force_sync=True):
     Raises:
         Exception: If the request fails
     """
+    controller = config.resolve_controller(controller)
     if not device_uuids:
         return {"response": None}
 
@@ -126,11 +130,11 @@ def resync_devices(token, device_uuids, force_sync=True):
 
     try:
         response = requests.put(
-            devices_sync_url,
+            controller.devices_sync_url,
             headers=headers,
             params=params,
             data=json.dumps(list(device_uuids)),
-            verify=verify_ssl,
+            verify=controller.verify_ssl,
         )
         response.raise_for_status()
         if not response.text:

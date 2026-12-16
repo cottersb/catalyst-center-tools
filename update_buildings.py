@@ -34,6 +34,7 @@ import csv
 import sys
 from pathlib import Path
 
+import config
 from auth import get_token
 from sites import (
     build_update_payload,
@@ -56,9 +57,9 @@ CSV_FIELDS = [
 ]
 
 
-def export_buildings(path, token):
+def export_buildings(path, token, controller=None):
     """Write all buildings currently in Catalyst Center to CSV."""
-    buildings = get_buildings(token)
+    buildings = get_buildings(token, controller=controller)
     path = Path(path)
     with path.open("w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=CSV_FIELDS, extrasaction="ignore")
@@ -216,14 +217,14 @@ def fields_changed(building, fields):
     return changes
 
 
-def apply_updates(path, token, commit=False, skip_unchanged=True, wait_tasks=True):
+def apply_updates(path, token, commit=False, skip_unchanged=True, wait_tasks=True, controller=None):
     """
     Apply CSV corrections. Dry-run unless commit=True.
 
     Returns summary dict: matched, updated, skipped, failed, unmatched.
     """
     rows = load_csv_rows(path)
-    buildings = get_buildings(token)
+    buildings = get_buildings(token, controller=controller)
     by_id, by_hierarchy, by_name_parent = index_buildings(buildings)
 
     summary = {
@@ -284,10 +285,12 @@ def apply_updates(path, token, commit=False, skip_unchanged=True, wait_tasks=Tru
 
         try:
             print(f"[{idx}] UPDATING {site_id} ({building.get('site_name_hierarchy')}): {change_desc}")
-            resp = update_building(token, site_id, payload)
+            resp = update_building(token, site_id, payload, controller=controller)
             task_id = extract_task_id(resp)
             if task_id and wait_tasks:
-                progress = wait_for_task(task_id, token, timeout=120.0, poll_interval=2.0)
+                progress = wait_for_task(
+                    task_id, token, timeout=120.0, poll_interval=2.0, controller=controller
+                )
                 if progress is None:
                     print(f"[{idx}] WARN task {task_id} failed or timed out")
                     summary["failed"] += 1
@@ -319,6 +322,7 @@ def build_parser():
         default="buildings_current.csv",
         help="Output CSV path (default: buildings_current.csv)",
     )
+    config.add_controller_arguments(export_p, allow_all=False)
 
     apply_p = sub.add_parser(
         "apply",
@@ -344,6 +348,7 @@ def build_parser():
         action="store_true",
         help="Do not poll task completion after each update",
     )
+    config.add_controller_arguments(apply_p, allow_all=False)
     return parser
 
 
@@ -352,14 +357,22 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     try:
-        token = get_token()
+        selected = config.select_controllers(names=args.controller, allow_all=False)
+    except (config.ControllerConfigError, config.ControllerSelectionError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    controller = selected[0]
+    print(f"Controller {controller.name} ({controller.ip})")
+
+    try:
+        token = get_token(controller)
     except Exception as e:
         print(f"Error obtaining token: {e}", file=sys.stderr)
         return 1
 
     try:
         if args.command == "export":
-            export_buildings(args.output, token)
+            export_buildings(args.output, token, controller=controller)
             return 0
 
         if args.command == "apply":
@@ -369,6 +382,7 @@ def main(argv=None):
                 commit=args.commit,
                 skip_unchanged=not args.force,
                 wait_tasks=not args.no_wait,
+                controller=controller,
             )
             # Non-zero if anything failed or was unmatched (so automation can catch it)
             if summary["failed"] or summary["unmatched"]:

@@ -10,7 +10,13 @@ Run locally:
 """
 
 import json
+import os
 import uuid
+
+# This smoke test stays on the single .env controller.
+os.environ["CATALYST_CONTROLLERS_FILE"] = (
+    "/tmp/catalyst-center-tools-mock-test-no-controllers"
+)
 
 import requests
 

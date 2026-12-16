@@ -3,33 +3,40 @@ Authentication module for Cisco DNA Center API.
 Handles token generation and management.
 """
 
-import requests
 import json
-from config import auth_url, auth_header, verify_ssl
 
-def get_token():
+import requests
+
+import config
+
+
+def get_token(controller=None):
     """
     Generate and return an authentication token from Cisco DNA Center.
-    
+
+    Args:
+        controller: Location to log in to. Defaults to config.active.
+
     Returns:
         str: Authentication token
-        
+
     Raises:
         Exception: If token generation fails
     """
+    controller = config.resolve_controller(controller)
     payload = {}
     headers = {
         'Content-Type': 'application/json',
-        'Authorization': auth_header
+        'Authorization': controller.auth_header
     }
-    
+
     try:
         response = requests.request(
-            "POST", 
-            auth_url, 
-            headers=headers, 
-            data=payload, 
-            verify=verify_ssl
+            "POST",
+            controller.auth_url,
+            headers=headers,
+            data=payload,
+            verify=controller.verify_ssl
         )
         response.raise_for_status()
         token = json.loads(response.text)['Token']

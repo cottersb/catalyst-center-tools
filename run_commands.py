@@ -30,7 +30,7 @@ from pathlib import Path
 import requests
 
 from auth import get_token
-from config import commands_url, verify_ssl
+import config
 from devices import _device_uuid, get_all_devices, resync_devices
 from task_status import (
     download_and_parse_file,
@@ -184,40 +184,42 @@ def merge_records(base_records, retry_records):
     return list(by_uuid.values())
 
 
-def _post_command_runner(commands, device_uuids, token):
+def _post_command_runner(commands, device_uuids, token, controller=None):
     """
     Single HTTP call: POST command-runner read-request for one UUID list.
 
     Returns parsed JSON (includes response.taskId). Raises on request failure.
     """
+    controller = config.resolve_controller(controller)
     response = requests.request(
         "POST",
-        commands_url,
+        controller.commands_url,
         headers=_auth_headers(token),
         data=json.dumps({
             "commands": commands,
             "deviceUuids": list(device_uuids),
         }),
-        verify=verify_ssl,
+        verify=controller.verify_ssl,
     )
     response.raise_for_status()
     return json.loads(response.text)
 
 
-def _collect_task_file_records(task_id, token, timeout, poll_interval):
+def _collect_task_file_records(task_id, token, timeout, poll_interval, controller=None):
     """Poll one task and download/parse its result file into device records."""
+    controller = config.resolve_controller(controller)
     progress = wait_for_task(
-        task_id, token, timeout=timeout, poll_interval=poll_interval
+        task_id, token, timeout=timeout, poll_interval=poll_interval, controller=controller
     )
     if not progress:
         return None
     file_id = extract_file_id(progress)
     if not file_id:
         return None
-    return download_and_parse_file(file_id, token)
+    return download_and_parse_file(file_id, token, controller=controller)
 
 
-def _resync_devices(token, device_uuids, force_sync, timeout, uuid_to_device):
+def _resync_devices(token, device_uuids, force_sync, timeout, uuid_to_device, controller=None):
     """
     Call inventory resync API (devices.resync_devices) and wait for its task.
 
@@ -233,7 +235,9 @@ def _resync_devices(token, device_uuids, force_sync, timeout, uuid_to_device):
         print(f"  - {name}")
 
     try:
-        sync_resp = resync_devices(token, device_uuids, force_sync=force_sync)
+        sync_resp = resync_devices(
+            token, device_uuids, force_sync=force_sync, controller=controller
+        )
         task_id = None
         if isinstance(sync_resp, dict):
             resp = sync_resp.get("response") or {}
@@ -241,7 +245,9 @@ def _resync_devices(token, device_uuids, force_sync, timeout, uuid_to_device):
                 task_id = resp.get("taskId")
         if task_id:
             print(f"Resync taskId={task_id}; waiting for task...")
-            wait_for_task(task_id, token, timeout=timeout, poll_interval=2.0)
+            wait_for_task(
+                task_id, token, timeout=timeout, poll_interval=2.0, controller=controller
+            )
         else:
             print("Resync accepted (no taskId in response)")
     except Exception as e:
@@ -260,6 +266,7 @@ def run_commands(
     resync_wait=DEFAULT_RESYNC_WAIT,
     uuid_to_device=None,
     force_sync=True,
+    controller=None,
 ):
     """
     Run CLI commands via Catalyst Center command-runner (only entry for this API).
@@ -285,6 +292,7 @@ def run_commands(
     Returns:
         list[dict]: Merged per-device command-runner records
     """
+    controller = config.resolve_controller(controller)
     if not device_uuids:
         return []
     if not commands:
@@ -313,6 +321,7 @@ def run_commands(
                 force_sync=force_sync,
                 timeout=timeout,
                 uuid_to_device=uuid_to_device,
+                controller=controller,
             )
             print(
                 f"Waiting {resync_wait:.0f}s after resync "
@@ -336,7 +345,7 @@ def run_commands(
             label = f"{batch_num + 1}/{total}"
             print(f"Submitting batch {label} ({len(batch)} device(s))...")
             try:
-                result = _post_command_runner(commands, batch, token)
+                result = _post_command_runner(commands, batch, token, controller=controller)
             except Exception as e:
                 print(f"Batch {label}: submit failed: {e}")
                 continue
@@ -375,7 +384,11 @@ def run_commands(
                 f"({job['device_count']} device(s), taskId={task_id})..."
             )
             parsed = _collect_task_file_records(
-                task_id, token, timeout=timeout, poll_interval=poll_interval
+                task_id,
+                token,
+                timeout=timeout,
+                poll_interval=poll_interval,
+                controller=controller,
             )
             if not parsed:
                 print(f"Batch {label}: task failed, timed out, or no file")
@@ -640,6 +653,7 @@ def build_parser():
         metavar="N",
         help="How many resync+retry rounds after the first run (default: 1)",
     )
+    config.add_controller_arguments(parser)
     return parser
 
 
@@ -664,14 +678,10 @@ def resolve_commands(args):
     return commands
 
 
-def main(argv=None):
+def _run_one(args, controller, multiple, commands):
     """Authenticate, run commands in batches, collect file results, export."""
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    commands = resolve_commands(args)
-
     try:
-        token = get_token()
+        token = get_token(controller)
     except Exception as e:
         print(f"Error: Failed to obtain authentication token: {e}", file=sys.stderr)
         return 1
@@ -682,7 +692,7 @@ def main(argv=None):
             print(f"  - {cmd}")
 
         print("\nFetching devices from Catalyst Center...")
-        devices = get_all_devices(token)
+        devices = get_all_devices(token, controller=controller)
         print(f"Found {len(devices)} device(s)")
 
         uuid_to_device = {}
@@ -708,6 +718,7 @@ def main(argv=None):
             max_retries=max_retries,
             resync_wait=args.resync_wait,
             uuid_to_device=uuid_to_device,
+            controller=controller,
         )
 
         if not records:
@@ -721,7 +732,13 @@ def main(argv=None):
             print("No result rows to export")
             return 1
 
-        out_path = export_results(all_rows, base_name=args.output_base)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        base = config.location_output_base(
+            args.output_base or f"dnac_inventory_{ts}",
+            controller,
+            multiple,
+        )
+        out_path = export_results(all_rows, base_name=base)
         if not out_path:
             print("Failed to export results")
             return 1
@@ -731,6 +748,23 @@ def main(argv=None):
     except Exception as e:
         print(f"Error: {e}")
         return 1
+
+
+def main(argv=None):
+    """Run the command list on each selected Catalyst Center."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        commands = resolve_commands(args)
+    except Exception as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    return config.run_for_controllers(
+        args,
+        lambda parsed, controller, multiple: _run_one(
+            parsed, controller, multiple, commands
+        ),
+    )
 
 
 if __name__ == "__main__":
