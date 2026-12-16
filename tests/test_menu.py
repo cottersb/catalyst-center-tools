@@ -516,7 +516,7 @@ def test_controller_audit_advanced_templates(monkeypatch, tmp_path):
     cfg = tmp_path / "audit.json"
     cfg.write_text("{}")
     calls, runner = recording_runner()
-    lines = [COMPARE, "3", "", "", "1", "2", "2", str(cfg), "y", "", "P1", "P2", "", "15", "y", "", "", "", "out", "", "", QUIT]
+    lines = [COMPARE, "3", "", "", "1", "2", "2", str(cfg), "y", "", "y", "P1", "P2", "", "15", "", "", "", "out", "", "", QUIT]
     code, output, feed = run_menu(lines, runner)
     assert calls == [(
         "settings_audit",
@@ -528,6 +528,12 @@ def test_controller_audit_advanced_templates(monkeypatch, tmp_path):
     assert args.templates and not args.templates_only and args.max_diff_lines == 15 and args.pair_renames
     assert args.controller == ["controller_c"] and args.projects == ["P1", "P2"]
     assert feed.remaining == []
+    asked = [p for p in feed.prompts if "?" in p and "[y/N]" in p]
+    assert [p.split(" [")[0] for p in asked[-3:]] == [
+        "Also audit the CLI templates (Template Programmer)?",
+        "Skip the settings checks and audit only the templates?",
+        "Also compare the content of templates that look renamed?",
+    ]
 
 
 def test_controller_audit_advanced_can_skip_the_settings(monkeypatch, tmp_path):
