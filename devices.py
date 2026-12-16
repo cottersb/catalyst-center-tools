@@ -76,26 +76,6 @@ def get_all_devices(token, controller=None):
         raise Exception(f"Failed to parse device response: {str(e)}")
 
 
-def get_all_device_uuids(token, controller=None):
-    """
-    Retrieve all device UUIDs from Catalyst Center.
-
-    Thin wrapper over get_all_devices for callers that only need IDs.
-
-    Args:
-        token (str): Authentication token
-        controller: Location to query. Defaults to config.active.
-
-    Returns:
-        list: List of device UUIDs
-
-    Raises:
-        Exception: If fetching devices fails
-    """
-    devices = get_all_devices(token, controller=controller)
-    return [uuid for uuid in (_device_uuid(d) for d in devices) if uuid]
-
-
 def resync_devices(token, device_uuids, force_sync=True, controller=None):
     """
     Trigger inventory resync for the given device UUIDs.

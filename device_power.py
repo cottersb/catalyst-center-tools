@@ -828,27 +828,6 @@ def _delete_finished_report(token, report_id, controller=None):
         print(f"Warning: could not delete PoE report {report_id}: {e}")
 
 
-def run_poe_report(token, site="Global", timeout=600, name=None, controller=None):
-    """
-    Create the PoE report, wait, download CSV, then delete the configuration.
-
-    The report is left in place when the download does not succeed.
-
-    Returns:
-        tuple[str, str]: CSV text, usage-column display name from view metadata (may be empty)
-    """
-    controller = config.resolve_controller(controller)
-    report_id, columns = _submit_poe_report(token, site, name, controller=controller)
-    try:
-        execution_id = wait_for_execution(token, report_id, timeout, controller=controller)
-        csv_text = download_report_csv(token, report_id, execution_id, controller=controller)
-    except Exception as e:
-        print(f"Left PoE report {report_id} in place: {e}")
-        raise
-    _delete_finished_report(token, report_id, controller=controller)
-    return csv_text, columns.get("usage") or ""
-
-
 def load_switch_psus(token, devices, stop_event=None, controller=None):
     """
     PSU cache for inventory switches, in list order.

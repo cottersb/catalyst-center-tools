@@ -191,31 +191,3 @@ def download_and_parse_file(file_id, token, controller=None):
     except Exception as e:
         print(f"Error downloading file {file_id}: {e}")
         return None
-
-
-def poll_task_completion(task_id, token, max_retries=30, poll_interval=1, max_interval=30, controller=None):
-    """
-    Poll task and return results if successful (retry-based variant used by tests).
-    """
-    task_obj = get_task_by_id(
-        task_id,
-        token,
-        max_retries=max_retries,
-        poll_interval=poll_interval,
-        max_interval=max_interval,
-        controller=controller,
-    )
-
-    if task_obj.get("isError", False):
-        raise Exception(
-            f"Task {task_id} failed: {task_obj.get('errorMessage', 'Unknown error')}"
-        )
-
-    file_id = extract_file_id(task_obj.get("progress"))
-    if file_id:
-        results = download_task_results(file_id, token, controller=controller)
-        return {"task": task_obj, "results": results}
-
-    progress_str = task_obj.get("progress", "{}")
-    print(f"Could not extract fileId from progress field: {progress_str}")
-    return {"task": task_obj, "results": None}

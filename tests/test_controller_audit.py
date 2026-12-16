@@ -14,7 +14,6 @@ import pytest
 import requests
 from openpyxl import load_workbook
 
-import audit_compare
 import audit_engine
 import audit_rules
 import config

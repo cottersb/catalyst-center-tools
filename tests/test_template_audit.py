@@ -377,7 +377,7 @@ def test_project_lookup_ignores_case(world):
 
 
 def test_two_existing_candidates_are_ambiguous(world):
-    base = world("ABCD", other_projects=("Project_B",))
+    world("ABCD", other_projects=("Project_B",))
     world("EFGH")
     result = audit(world, projects={"ABCD": ["Project_A", "Project_B"], "EFGH": [PROJECT]})
     assert "more than one candidate project" in result.entries[0].note
@@ -524,7 +524,7 @@ def test_a_controller_needs_a_project(world):
 
 
 def test_a_baseline_alone_is_not_enough(world):
-    base = world("ABCD")
+    world("ABCD")
     with pytest.raises(AuditError, match="at least one controller besides the baseline"):
         run_template_audit(world.controllers["ABCD"], [], {"ABCD": [PROJECT]}, rules.DEFAULT_NAMING_RULES,
                            login=lambda c: "tok", log=lambda *_: None)

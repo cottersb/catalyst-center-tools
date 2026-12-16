@@ -380,9 +380,6 @@ def build_parser():
 
 def _run_one(args, controller, multiple):
     markers = parse_markers(args.markers)
-    # Ensure markers always include dashes (parse_markers already does)
-    if not all(m.startswith("-") and m.endswith("-") for m in markers):
-        print("Warning: markers should look like -EN-; got:", markers, file=sys.stderr)
 
     try:
         token = get_token(controller)

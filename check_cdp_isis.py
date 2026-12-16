@@ -58,11 +58,9 @@ COMMANDS = [
 _IFACE_PREFIXES = (
     ("gigabitethernet", "gi"),
     ("tengigabitethernet", "te"),
-    ("tenGigabitEthernet".lower(), "te"),
     ("twogigabitethernet", "tw"),
     ("twentyfivegige", "twe"),
     ("twentyfivegigabitethernet", "twe"),
-    ("fortyGigabitEthernet".lower(), "fo"),
     ("fortygigabitethernet", "fo"),
     ("hundredgige", "hu"),
     ("hundredgigabitethernet", "hu"),

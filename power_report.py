@@ -182,14 +182,9 @@ def _run_one(args, controller, multiple):
             timeout=args.timeout,
             controller=controller,
         )
-        if isinstance(columns, dict):
-            usage_name = columns.get("usage") or ""
-            budget_name = columns.get("budget") or ""
-            consumed_name = columns.get("consumed") or ""
-        else:
-            usage_name = columns or ""
-            budget_name = ""
-            consumed_name = ""
+        usage_name = columns.get("usage") or ""
+        budget_name = columns.get("budget") or ""
+        consumed_name = columns.get("consumed") or ""
         print(f"Inventory: {len(devices)} device(s)")
         headers, rows = parse_csv(csv_text)
         print(f"PoE report rows: {len(rows)}")

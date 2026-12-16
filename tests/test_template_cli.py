@@ -169,7 +169,7 @@ def test_unknown_baseline_and_missing_comparison_target(fleet, capsys):
 def test_names_that_are_not_four_letters_are_noted(fleet, capsys):
     two_matching(fleet)
     fleet.add("site_c").add("Access")
-    code = settings_audit.main(["--templates-only", "--baseline-controller", "ABCD", "--all", "-o", fleet.out()])
+    settings_audit.main(["--templates-only", "--baseline-controller", "ABCD", "--all", "-o", fleet.out()])
     out = capsys.readouterr().out
     assert "'site_c' is not a 4-letter site code" in out
     assert "ABCD" not in out.split("Note:")[1].split("\n")[0]

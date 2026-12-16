@@ -18,7 +18,7 @@ import audit_engine
 import audit_rules
 import catalyst_versions
 import sites as sites_api
-from audit_engine import ERROR, FAIL, NA, PASS, AuditClient, AuditError, AuditResult, Cell, Extracted
+from audit_engine import NA, AuditClient, AuditError, AuditResult, Cell, Extracted
 
 GLOBAL_NAME = "Global"
 

@@ -1,5 +1,4 @@
-import pytest
-from task_status import get_task_by_id, download_task_results, poll_task_completion
+from task_status import get_task_by_id, download_task_results
 
 
 MOCK_TOKEN = "mock-token"
@@ -30,28 +29,3 @@ def test_download_task_results(make_mock_task_requests):
     assert len(results) > 0
     assert results[0]["deviceUuid"] == "7baf60e9-efc2-4f00-bb70-c40dfea2bb2c"
     assert "commandResponses" in results[0]
-
-
-def test_poll_task_completion_success(make_mock_task_requests):
-    """Test full poll-to-completion workflow with successful task."""
-    mock_data = make_mock_task_requests(task_complete=True, task_error=False)
-    task_id = mock_data["task_id"]
-    
-    result = poll_task_completion(task_id, token=MOCK_TOKEN, max_retries=5, poll_interval=0.1)
-    
-    assert "task" in result
-    assert "results" in result
-    assert result["task"]["isError"] is False
-    assert result["results"] is not None
-
-
-def test_poll_task_completion_task_error(make_mock_task_requests):
-    """Test that poll_task_completion raises exception when task fails."""
-    mock_data = make_mock_task_requests(task_complete=True, task_error=True)
-    task_id = mock_data["task_id"]
-    
-    with pytest.raises(Exception) as exc:
-        poll_task_completion(task_id, token=MOCK_TOKEN, max_retries=5, poll_interval=0.1)
-    
-    assert "Task" in str(exc.value)
-    assert "failed" in str(exc.value).lower()

@@ -3,7 +3,6 @@
 import json
 import threading
 
-import requests
 from openpyxl import load_workbook
 
 import device_power
@@ -23,7 +22,6 @@ from device_power import (
     parse_csv,
     power_supplies,
     psu_pid,
-    run_poe_report,
 )
 from power_report import export_xlsx, main
 
@@ -480,8 +478,9 @@ def test_failed_download_does_not_delete_report(monkeypatch, capsys):
         raise Exception("Failed to download PoE report: HTTP 406 Http Error Code:406")
 
     monkeypatch.setattr(device_power, "download_report_csv", fail_download)
+    monkeypatch.setattr(device_power, "get_all_devices", lambda token, **_kwargs: [])
     try:
-        run_poe_report("tok")
+        collect_report_context("tok")
         raised = False
     except Exception as exc:
         raised = "HTTP 406" in str(exc)
@@ -676,7 +675,7 @@ def test_main_writes_xlsx(monkeypatch, tmp_path):
 
     def mock_collect(token, site="Global", timeout=600, name=None, **_kwargs):
         assert site == "Global/Area"
-        return csv_text, "Power Usage(%)", [_switch()], cache
+        return csv_text, {"usage": "Power Usage(%)"}, [_switch()], cache
 
     monkeypatch.setattr("power_report.collect_report_context", mock_collect)
     rc = main(["-o", "site_power", "--site", "Global/Area"])

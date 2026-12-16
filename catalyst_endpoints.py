@@ -21,7 +21,7 @@ To support a new release, extend the since/until ranges. To add an endpoint
 from dataclasses import dataclass
 from urllib.parse import quote
 
-from catalyst_versions import compare, get_api_version
+from catalyst_versions import compare, get_api_version, host_key
 
 # HTTP statuses that mean "this path does not exist here" rather than "the call failed".
 MISSING_STATUSES = (404, 405, 410, 501)
@@ -160,10 +160,6 @@ def reset_preferences():
     _preferred.clear()
 
 
-def _host_key(controller):
-    return (getattr(controller, "ip", None), getattr(controller, "port", None))
-
-
 def variants_for(controller, operation):
     """Variants documented for the controller's release, in order."""
     try:
@@ -177,7 +173,7 @@ def variants_for(controller, operation):
             f"{operation} is not available on Catalyst Center "
             f"{get_api_version(controller).text}"
         )
-    chosen = _preferred.get(_host_key(controller) + (operation,))
+    chosen = _preferred.get(host_key(controller) + (operation,))
     if chosen in available:
         available.remove(chosen)
         available.insert(0, chosen)
@@ -215,7 +211,7 @@ def call_variants(controller, operation, call, **path_params):
         url = f"{controller.base_url}{_fill(variant.path, path_params)}"
         response = call(url, variant)
         if not is_missing(response):
-            _preferred[_host_key(controller) + (operation,)] = variant
+            _preferred[host_key(controller) + (operation,)] = variant
             return response, variant
         if first is None:
             first = (response, variant)

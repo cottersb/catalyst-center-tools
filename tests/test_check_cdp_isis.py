@@ -96,7 +96,6 @@ def test_find_gaps_cdp_without_isis():
 def test_ap_neighbor_ignored():
     markers = ("-EN-", "-IN-", "-CP-", "-BN-")
     scoped_norms = {"LOCAL-EN-01"}
-    cdp = parse_cdp_neighbors_detail(CDP_DETAIL)
     # Only AP would be ignored; EN and BN are in scope by marker on peer name
     assert peer_in_scope("ap-3800.example.com", markers, scoped_norms) is False
     assert peer_in_scope("sw-en-01.example.com", markers, scoped_norms) is True
