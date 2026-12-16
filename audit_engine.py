@@ -118,6 +118,30 @@ def _retry_after(response):
     return value if value > 0 else None
 
 
+def open_client(controller, entry, *, login, delay, retries, timeout, log):
+    """
+    Log in to a controller and build its paced audit client.
+
+    Returns (client, ApiVersion). A failed login is recorded on entry.note and
+    returns (None, None). Sets entry.release.
+    """
+    log(f"  {controller.name}: logging in")
+    try:
+        token = login(controller)
+    except Exception as exc:
+        entry.note = f"login failed: {str(exc)[:160]}"
+        log(f"  {controller.name}: {entry.note}")
+        return None, None
+    version = controller.version
+    entry.release = f"{version.text} ({version.source})"
+    log(f"  {controller.name}: release {entry.release}")
+    client = AuditClient(
+        controller, token, delay=delay, retries=retries, timeout=timeout,
+        refresh=lambda: login(controller),
+    )
+    return client, version
+
+
 @dataclass
 class Observation:
     status: str  # "ok" | "na" | "error"
@@ -144,33 +168,59 @@ def _api_message(response):
     return ""
 
 
-def fetch_setting(client, operation, site_id):
-    """Read one per-site settings endpoint. Never raises."""
-    controller = client.controller
-    try:
-        response, _variant = catalyst_endpoints.call_variants(
-            controller,
-            operation,
-            lambda url, variant: client.get(url, params={"_inherited": "true"}),
-            site_id=site_id,
-        )
-    except catalyst_endpoints.EndpointUnavailable as exc:
-        return Observation("na", message=str(exc))
-    except requests.exceptions.RequestException as exc:
-        return Observation("error", message=f"request failed ({type(exc).__name__})")
-    except Exception as exc:
-        return Observation("error", message=f"{type(exc).__name__}: {str(exc)[:160]}")
-
+def reply_problem(response):
+    """Observation for a reply that is not a usable 2xx, else None."""
     status = response.status_code
     if catalyst_endpoints.is_missing(response):
         return Observation("na", message=f"endpoint not served (HTTP {status})")
     if not 200 <= status < 300:
         detail = _api_message(response)
         return Observation("error", message=f"HTTP {status}" + (f": {detail}" if detail else ""))
+    return None
+
+
+def reply_json(response):
     try:
         return Observation("ok", body=response.json())
     except ValueError:
         return Observation("error", message="response was not JSON")
+
+
+def read(client, operation, params_for, *, missing_is_na=True, **path_params):
+    """
+    GET one operation through the version registry. Never raises.
+
+    params_for(variant, offset) gives the query for the variant that answers
+    (offset is the 1-based first record of a page). Returns (Observation,
+    variant); the observation's body is the parsed first page.
+    """
+    controller = client.controller
+    try:
+        response, variant = catalyst_endpoints.call_variants(
+            controller, operation,
+            lambda url, v: client.get(url, params=params_for(v, catalyst_endpoints.PAGE_START)),
+            **path_params,
+        )
+    except catalyst_endpoints.EndpointUnavailable as exc:
+        return Observation("na", message=str(exc)), None
+    except requests.exceptions.RequestException as exc:
+        return Observation("error", message=f"request failed ({type(exc).__name__})"), None
+    except Exception as exc:
+        return Observation("error", message=f"{type(exc).__name__}: {str(exc)[:160]}"), None
+    bad = reply_problem(response)
+    if bad is not None:
+        if bad.status == "na" and not missing_is_na:
+            bad = Observation("error", message=bad.message.replace("endpoint not served", "not found"))
+        return bad, variant
+    return reply_json(response), variant
+
+
+def fetch_setting(client, operation, site_id):
+    """Read one per-site settings endpoint, inherited values included. Never raises."""
+    observation, _variant = read(
+        client, operation, lambda variant, offset: {"_inherited": "true"}, site_id=site_id
+    )
+    return observation
 
 
 # --- sites ----------------------------------------------------------------------
@@ -181,7 +231,7 @@ def site_name(site):
 
 
 def site_type(site):
-    attrs = sites_api._location_attributes(site)
+    attrs = sites_api.location_attributes(site)
     return str(site.get("type") or attrs.get("type") or "").lower()
 
 

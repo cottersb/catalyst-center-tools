@@ -376,7 +376,7 @@ def test_controller_comparison_advanced_options(monkeypatch, tmp_path):
     cfg = tmp_path / "audit.json"
     cfg.write_text("{}")
     calls, runner = recording_runner()
-    lines = [COMPARE, "3", "1", "2", "2", str(cfg), "", "audit_out", "", "", QUIT]
+    lines = [COMPARE, "3", "", "", "1", "2", "2", str(cfg), "", "", "", "", "audit_out", "", "", QUIT]
     code, output, feed = run_menu(lines, runner)
     assert code == 0
     assert calls == [(
@@ -393,7 +393,7 @@ def test_controller_comparison_advanced_options(monkeypatch, tmp_path):
 def test_controller_comparison_advanced_all_others(monkeypatch, tmp_path):
     three_locations(monkeypatch, tmp_path)
     calls, runner = recording_runner()
-    run_menu([COMPARE, "3", "3", "1", "", "", "", "", "", QUIT], runner)
+    run_menu([COMPARE, "3", "", "", "3", "1", "", "", "", "", "", "", "", "", QUIT], runner)
     assert calls == [("settings_audit", ["--baseline-controller", "controller_c", "--all"])]
 
 
@@ -419,7 +419,7 @@ def test_site_audit_run_asks_for_the_baseline_site():
 
 def test_site_audit_advanced_options():
     calls, runner = recording_runner()
-    lines = [SITES_AUDIT, "3", "", "Global/site_a", "Global/Area/*", "", "1,2", "out1", "", "", QUIT]
+    lines = [SITES_AUDIT, "3", "", "", "Global/site_a", "Global/Area/*", "", "1,2", "", "", "", "out1", "", "", QUIT]
     code, output, feed = run_menu(lines, runner)
     assert code == 0
     assert calls == [(
@@ -436,7 +436,7 @@ def test_site_audit_advanced_with_a_config_file_can_leave_the_baseline_blank(tmp
     cfg = tmp_path / "audit.json"
     cfg.write_text("{}")
     calls, runner = recording_runner()
-    lines = [SITES_AUDIT, "3", str(cfg), "", "", "", "", "", "", QUIT]
+    lines = [SITES_AUDIT, "3", "", str(cfg), "", "", "", "", "", "", "", "", "", QUIT]
     run_menu(lines, runner)
     assert calls == [("site_audit", ["--config", str(cfg)])]
 
@@ -516,7 +516,7 @@ def test_controller_audit_advanced_templates(monkeypatch, tmp_path):
     cfg = tmp_path / "audit.json"
     cfg.write_text("{}")
     calls, runner = recording_runner()
-    lines = [COMPARE, "3", "1", "2", "2", str(cfg), "y", "", "P1", "P2", "", "15", "out", "", "", QUIT]
+    lines = [COMPARE, "3", "", "", "1", "2", "2", str(cfg), "y", "", "P1", "P2", "", "15", "", "", "", "out", "", "", QUIT]
     code, output, feed = run_menu(lines, runner)
     assert calls == [(
         "settings_audit",
@@ -534,7 +534,7 @@ def test_controller_audit_advanced_can_skip_the_settings(monkeypatch, tmp_path):
     write_controllers(path, ["controller_a", "controller_b"], project="Example Project")
     use_locations(monkeypatch, path)
     calls, runner = recording_runner()
-    lines = [COMPARE, "3", "1", "1", "", "y", "y", "", "", "", "", "", QUIT]
+    lines = [COMPARE, "3", "", "", "1", "1", "", "y", "y", "", "", "", "", "", "", "", "", QUIT]
     run_menu(lines, runner)
     assert calls == [("settings_audit", ["--baseline-controller", "controller_a", "--all", "--templates-only"])]
     assert audit_args(calls[0][1]).templates_only
@@ -545,8 +545,44 @@ def test_controller_audit_advanced_config_file_can_leave_the_project_blank(monke
     cfg = tmp_path / "audit.json"
     cfg.write_text("{}")
     calls, runner = recording_runner()
-    run_menu([COMPARE, "3", "1", "1", str(cfg), "y", "", "", "", "", "", "", QUIT], runner)
+    run_menu([COMPARE, "3", "", "", "1", "1", str(cfg), "y", "", "", "", "", "", "", "", "", "", "", QUIT], runner)
     assert calls == [(
         "settings_audit",
         ["--baseline-controller", "controller_a", "--all", "--config", str(cfg), "--templates"],
     )]
+
+
+def test_audit_advanced_options_cover_pacing(monkeypatch, tmp_path):
+    three_locations(monkeypatch, tmp_path)
+    calls, runner = recording_runner()
+    lines = [COMPARE, "3", "", "", "1", "1", "", "", "0.5", "5", "90", "", "", "", QUIT]
+    run_menu(lines, runner)
+    assert calls == [("settings_audit", [
+        "--baseline-controller", "controller_a", "--all",
+        "--delay", "0.5", "--retries", "5", "--timeout", "90",
+    ])]
+    args = audit_args(calls[0][1])
+    assert (args.delay, args.retries, args.timeout) == (0.5, 5, 90)
+
+    calls.clear()
+    run_menu([SITES_AUDIT, "3", "", "", "Global/site_a", "", "", "0", "", "", "", "1", "", "", QUIT], runner)
+    assert calls == [("site_audit", ["--baseline", "Global/site_a", "--delay", "0", "--all"])]
+
+
+def test_audit_advanced_can_only_list_what_is_checked(tmp_path):
+    cfg = tmp_path / "audit.json"
+    cfg.write_text("{}")
+    calls, runner = recording_runner()
+    code, _output, feed = run_menu([COMPARE, "3", "y", str(cfg), "", "", QUIT], runner)
+    assert calls == [("settings_audit", ["--list-settings", "--config", str(cfg)])]
+    assert audit_args(calls[0][1]).list_settings
+
+    calls.clear()
+    run_menu([COMPARE, "3", "", "y", "", "", "", QUIT], runner)
+    assert calls == [("settings_audit", ["--list-naming-rules"])]
+    assert audit_args(calls[0][1]).list_naming_rules
+
+    calls.clear()
+    run_menu([SITES_AUDIT, "3", "y", "", "", "", QUIT], runner)
+    assert calls == [("site_audit", ["--list-settings"])]
+    assert site_args(calls[0][1]).list_settings

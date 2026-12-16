@@ -20,18 +20,18 @@ Examples:
 """
 
 import argparse
-import csv
 import json
 import sys
 import time
-from datetime import datetime
 from pathlib import Path
 
 import requests
 
-from auth import get_token
+from auth import auth_headers, login
 import config
-from devices import _device_uuid, get_all_devices, resync_devices
+from csv_util import write_csv
+from devices import device_index, device_uuid, get_all_devices, resync_devices
+from excel_util import HAS_OPENPYXL, Workbook, fit_columns, wrap_cells
 from task_status import (
     download_and_parse_file,
     extract_file_id,
@@ -45,7 +45,9 @@ DEFAULT_COMMANDS = [
 ]
 
 BATCH_SIZE = 20
+DEFAULT_TIMEOUT = 180.0
 DEFAULT_RESYNC_WAIT = 15.0
+DEFAULT_MAX_RETRIES = 1
 
 # Failure text fragments that usually clear after inventory resync + wait
 RETRYABLE_FAILURE_HINTS = (
@@ -63,14 +65,6 @@ RETRYABLE_FAILURE_HINTS = (
     "netconf",
 )
 
-try:
-    from openpyxl import Workbook
-    from openpyxl.styles import Alignment
-
-    HAS_OPENPYXL = True
-except ImportError:
-    HAS_OPENPYXL = False
-
 # Metadata columns always written first; command columns follow dynamically.
 _PREFERRED_COLUMNS = [
     "deviceUuid",
@@ -80,14 +74,6 @@ _PREFERRED_COLUMNS = [
     "softwareVersion",
     "managementIpAddress",
 ]
-
-
-def _auth_headers(token):
-    return {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "X-Auth-Token": token,
-    }
 
 
 def _failure_text(record):
@@ -194,7 +180,7 @@ def _post_command_runner(commands, device_uuids, token, controller=None):
     response = requests.request(
         "POST",
         controller.commands_url,
-        headers=_auth_headers(token),
+        headers=auth_headers(token),
         data=json.dumps({
             "commands": commands,
             "deviceUuids": list(device_uuids),
@@ -260,9 +246,9 @@ def run_commands(
     device_uuids,
     token,
     batch_size=BATCH_SIZE,
-    timeout=180.0,
+    timeout=DEFAULT_TIMEOUT,
     poll_interval=5.0,
-    max_retries=1,
+    max_retries=DEFAULT_MAX_RETRIES,
     resync_wait=DEFAULT_RESYNC_WAIT,
     uuid_to_device=None,
     force_sync=True,
@@ -436,7 +422,7 @@ def aggregate_device_data(records, all_devices):
     """
     device_lookup = {}
     for device in all_devices:
-        uuid = _device_uuid(device)
+        uuid = device_uuid(device)
         if uuid:
             device_lookup[uuid] = device
 
@@ -508,13 +494,8 @@ def export_to_excel(data, filename):
         ws.append([row.get(h, "") for h in headers])
 
     ws.freeze_panes = "A2"
-    for col in ws.columns:
-        max_len = max(len(str(cell.value or "")) for cell in col)
-        ws.column_dimensions[col[0].column_letter].width = min(max_len + 3, 90)
-
-    for row in ws.iter_rows():
-        for cell in row:
-            cell.alignment = Alignment(vertical="top", wrap_text=True)
+    fit_columns(ws, max_width=90)
+    wrap_cells(ws)
 
     wb.save(filename)
     print(f"Exported {len(data)} rows to {filename}")
@@ -527,12 +508,7 @@ def export_to_csv(data, filename):
         print("No data to export")
         return False
 
-    headers = _column_headers(data)
-    with Path(filename).open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=headers, extrasaction="ignore")
-        writer.writeheader()
-        for row in data:
-            writer.writerow({h: row.get(h, "") for h in headers})
+    write_csv(filename, _column_headers(data), data)
 
     print(f"Exported {len(data)} rows to {filename}")
     return True
@@ -544,8 +520,7 @@ def export_results(data, base_name=None):
         print("No data to export")
         return None
 
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    base = base_name or f"dnac_inventory_{ts}"
+    base = base_name or f"dnac_inventory_{config.timestamp()}"
 
     xlsx_name = f"{base}.xlsx"
     if export_to_excel(data, xlsx_name):
@@ -573,6 +548,59 @@ def load_commands_file(path):
             continue
         commands.append(line)
     return commands
+
+
+def add_runner_arguments(parser):
+    """Command-runner options shared by every tool that runs device commands."""
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=BATCH_SIZE,
+        help=f"Command-runner batch size (default: {BATCH_SIZE})",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT,
+        help=f"Per-task wait timeout seconds (default: {DEFAULT_TIMEOUT:.0f})",
+    )
+    parser.add_argument(
+        "--no-retry",
+        action="store_true",
+        help="Do not resync/retry devices that fail command-runner",
+    )
+    parser.add_argument(
+        "--resync-wait",
+        type=float,
+        default=DEFAULT_RESYNC_WAIT,
+        metavar="SECONDS",
+        help=(
+            "Seconds to wait after inventory resync before retry "
+            f"(default: {DEFAULT_RESYNC_WAIT:.0f})"
+        ),
+    )
+    parser.add_argument(
+        "--max-retries",
+        type=int,
+        default=DEFAULT_MAX_RETRIES,
+        metavar="N",
+        help=f"How many resync+retry rounds after the first run (default: {DEFAULT_MAX_RETRIES})",
+    )
+
+
+def run_commands_for_args(commands, device_uuids, token, args, *, uuid_to_device, controller):
+    """run_commands() with the options added by add_runner_arguments."""
+    return run_commands(
+        commands,
+        device_uuids,
+        token,
+        batch_size=args.batch_size,
+        timeout=args.timeout,
+        max_retries=0 if args.no_retry else args.max_retries,
+        resync_wait=args.resync_wait,
+        uuid_to_device=uuid_to_device,
+        controller=controller,
+    )
 
 
 def build_parser():
@@ -619,40 +647,7 @@ def build_parser():
         metavar="NAME",
         help="Output base name without extension (default: dnac_inventory_TIMESTAMP)",
     )
-    parser.add_argument(
-        "--batch-size",
-        type=int,
-        default=BATCH_SIZE,
-        help=f"Command-runner batch size (default: {BATCH_SIZE})",
-    )
-    parser.add_argument(
-        "--timeout",
-        type=float,
-        default=180.0,
-        help="Per-task wait timeout seconds (default: 180)",
-    )
-    parser.add_argument(
-        "--no-retry",
-        action="store_true",
-        help="Do not resync/retry devices that fail command-runner",
-    )
-    parser.add_argument(
-        "--resync-wait",
-        type=float,
-        default=DEFAULT_RESYNC_WAIT,
-        metavar="SECONDS",
-        help=(
-            "Seconds to wait after inventory resync before retry "
-            f"(default: {DEFAULT_RESYNC_WAIT:.0f})"
-        ),
-    )
-    parser.add_argument(
-        "--max-retries",
-        type=int,
-        default=1,
-        metavar="N",
-        help="How many resync+retry rounds after the first run (default: 1)",
-    )
+    add_runner_arguments(parser)
     config.add_controller_arguments(parser)
     return parser
 
@@ -680,10 +675,8 @@ def resolve_commands(args):
 
 def _run_one(args, controller, multiple, commands):
     """Authenticate, run commands in batches, collect file results, export."""
-    try:
-        token = get_token(controller)
-    except Exception as e:
-        print(f"Error: Failed to obtain authentication token: {e}", file=sys.stderr)
+    token = login(controller)
+    if token is None:
         return 1
 
     try:
@@ -695,58 +688,42 @@ def _run_one(args, controller, multiple, commands):
         devices = get_all_devices(token, controller=controller)
         print(f"Found {len(devices)} device(s)")
 
-        uuid_to_device = {}
-        device_uuids = []
-        for device in devices:
-            uid = _device_uuid(device)
-            if not uid:
-                continue
-            uuid_to_device[uid] = device
-            device_uuids.append(uid)
+        uuid_to_device, device_uuids = device_index(devices)
 
         if not device_uuids:
-            print("No devices with UUIDs found")
+            print("No devices with UUIDs found", file=sys.stderr)
             return 1
 
-        max_retries = 0 if args.no_retry else args.max_retries
-        records = run_commands(
+        records = run_commands_for_args(
             commands,
             device_uuids,
             token,
-            batch_size=args.batch_size,
-            timeout=args.timeout,
-            max_retries=max_retries,
-            resync_wait=args.resync_wait,
+            args,
             uuid_to_device=uuid_to_device,
             controller=controller,
         )
 
         if not records:
-            print("No command results collected")
+            print("No command results collected", file=sys.stderr)
             return 1
 
         all_rows = aggregate_device_data(records, devices)
         print(f"\nAggregated {len(all_rows)} device result row(s)")
 
         if not all_rows:
-            print("No result rows to export")
+            print("No result rows to export", file=sys.stderr)
             return 1
 
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        base = config.location_output_base(
-            args.output_base or f"dnac_inventory_{ts}",
-            controller,
-            multiple,
-        )
+        base = config.output_base(args.output_base, "dnac_inventory", controller, multiple)
         out_path = export_results(all_rows, base_name=base)
         if not out_path:
-            print("Failed to export results")
+            print("Failed to export results", file=sys.stderr)
             return 1
 
         print(f"Results written to {out_path}")
         return 0
     except Exception as e:
-        print(f"Error: {e}")
+        print(f"Error: {e}", file=sys.stderr)
         return 1
 
 

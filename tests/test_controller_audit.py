@@ -1,5 +1,5 @@
 """
-Cross-deployment audit (--compare-controllers), against simulated controllers.
+Cross-deployment audit (cct-settings-audit), against simulated controllers.
 
 Each simulated deployment has its own site hierarchy and release. Only the
 Global site's settings are compared; the bodies follow the same assumptions as
@@ -11,73 +11,18 @@ import json
 from urllib.parse import urlparse
 
 import pytest
-import requests
 from openpyxl import load_workbook
 
-import audit_compare
-import audit_engine
 import audit_rules
-import config
+import catalyst_endpoints
 import settings_audit
-import sites as sites_api
 from audit_compare import run_compare
 from audit_engine import ERROR, FAIL, NA, PASS, AuditError
 from audit_report import compare_failure_rows, write_compare_workbook
-from test_settings_audit import SECRET, Fleet, Reply, controller_for, settings_for, site_record
+from audit_helpers import RELEASES, SECRET, Reply, site_record, two_controllers
 
-RELEASES = ["2.3.7.9", "2.3.7.11", "3.1.6", "3.2.3"]
+pytestmark = pytest.mark.usefixtures("no_sleep")
 
-
-class _NoPatch:
-    def setattr(self, *args, **kwargs):
-        pass
-
-
-class Deployment(Fleet):
-    """One simulated controller with its own site hierarchy and Global id."""
-
-    def __init__(self, release, global_id, others=(), global_last=False, **settings):
-        records = [site_record(global_id, "Global", "Global", "area")]
-        for index, (name, kind) in enumerate(others):
-            parent = "Global"
-            records.append(site_record(f"{global_id}-s{index}", name.rsplit("/", 1)[-1],
-                                       f"{parent}/{name}", kind))
-        if global_last:
-            records.reverse()
-        super().__init__(_NoPatch(), release, sites=records)
-        self.global_id = global_id
-        self.set_settings(global_id, **settings)
-        for index in range(len(others)):
-            self.set_settings(f"{global_id}-s{index}", ntp=("ntp9.example.com",), wired=False)
-
-    def global_calls(self):
-        return [c[0] for c in self.settings_calls(self.global_id)]
-
-
-@pytest.fixture(autouse=True)
-def no_sleep(monkeypatch):
-    sleeps = []
-    monkeypatch.setattr(audit_engine.time, "sleep", lambda s: sleeps.append(s))
-    return sleeps
-
-
-@pytest.fixture
-def world(monkeypatch):
-    """Register deployments by controller name; returns (controllers, deployments)."""
-    controllers = {}
-    deployments = {}
-
-    def add(name, release, **kwargs):
-        controllers[name] = controller_for(release, name=name)
-        deployments[name] = Deployment(release, f"gid-{name}", **kwargs)
-        return controllers[name]
-
-    def route(url, **kwargs):
-        host = urlparse(url).hostname.split(".")[0]
-        return deployments[host].get(url, **kwargs)
-
-    monkeypatch.setattr(requests, "get", route)
-    return add, controllers, deployments
 
 
 def compare(world_, baseline="controller_a", rules=audit_rules.DEFAULT_RULES, login=None, **kwargs):
@@ -165,7 +110,7 @@ def test_global_found_on_a_later_page(world, monkeypatch):
     add, *_ = world
     add("controller_a", "3.1.6", others=[("a1", "area"), ("a2", "area"), ("a3", "area")], global_last=True)
     add("controller_b", "3.1.6", others=[("b1", "area")], global_last=True)
-    monkeypatch.setattr(sites_api, "max_limit", 2)
+    monkeypatch.setattr(catalyst_endpoints, "PAGE_LIMIT", 2)
     result = compare(world)
     assert result.problems() == []
 
@@ -449,27 +394,11 @@ def test_workbook_notes_na_and_errors(world, tmp_path):
 # --- CLI -------------------------------------------------------------------------
 
 
-@pytest.fixture
-def cli(monkeypatch, world, tmp_path):
-    add, controllers, deployments = world
-
-    def run(argv, tokens=None, configured=None):
-        listed = configured if configured is not None else list(controllers.values())
-        monkeypatch.setattr(config, "load_controllers", lambda path=None: listed)
-        monkeypatch.setattr(settings_audit, "get_token", tokens or (lambda c: "tok"))
-        monkeypatch.chdir(tmp_path)
-        return settings_audit.main(argv)
-
-    return add, controllers, deployments, run
 
 
-def two_controllers(add):
-    add("controller_a", "3.1.6")
-    add("controller_b", "3.2.3", wired=False, others=[("region_x", "area")])
 
-
-def test_cli_compare_exit_status_and_output(cli, tmp_path, capsys):
-    add, _c, _d, run = cli
+def test_cli_compare_exit_status_and_output(compare_cli, tmp_path, capsys):
+    add, _c, _d, run = compare_cli
     two_controllers(add)
     code = run(["--baseline-controller", "controller_a", "--all",
                 "--delay", "0", "-o", "xdeploy"])
@@ -482,8 +411,8 @@ def test_cli_compare_exit_status_and_output(cli, tmp_path, capsys):
     assert (tmp_path / "xdeploy.xlsx").is_file()
 
 
-def test_cli_compare_clean_exits_zero(cli, capsys):
-    add, _c, _d, run = cli
+def test_cli_compare_clean_exits_zero(compare_cli, capsys):
+    add, _c, _d, run = compare_cli
     add("controller_a", "2.3.7.9")
     add("controller_b", "2.3.7.11", ntp=("ntp7.example.com",))
     code = run(["--baseline-controller", "controller_a",
@@ -492,8 +421,8 @@ def test_cli_compare_clean_exits_zero(cli, capsys):
     assert "FAIL 0" in capsys.readouterr().out
 
 
-def test_cli_baseline_is_always_included_and_subset_selectable(cli, capsys):
-    add, _c, deployments, run = cli
+def test_cli_baseline_is_always_included_and_subset_selectable(compare_cli, capsys):
+    add, _c, deployments, run = compare_cli
     add("controller_a", "3.1.6")
     add("controller_b", "3.1.6")
     add("controller_c", "3.1.6", wired=False)
@@ -504,8 +433,8 @@ def test_cli_baseline_is_always_included_and_subset_selectable(cli, capsys):
     assert deployments["controller_a"].global_calls()
 
 
-def test_cli_baseline_from_config(cli, tmp_path, capsys):
-    add, _c, _d, run = cli
+def test_cli_baseline_from_config(compare_cli, tmp_path, capsys):
+    add, _c, _d, run = compare_cli
     two_controllers(add)
     (tmp_path / "audit.json").write_text(json.dumps({
         "baseline_controller": "controller_a",
@@ -527,14 +456,14 @@ def test_cli_baseline_from_config(cli, tmp_path, capsys):
      "belong to the site audit"),
     (["--per-site", "--baseline-controller", "controller_a", "--all"],
      "belong to the site audit"),
-    (["--per-site", "--compare-controllers", "--all"], "belong to the site audit"),
+    (["--per-site", "--all"], "belong to the site audit"),
     (["--baseline-controller", "controller_a", "--controller", "nope"], "Unknown controller"),
     (["--baseline-controller", "controller_a"], "Multiple controllers are configured"),
     (["--baseline-controller", "controller_a", "--controller", "controller_a"],
      "at least one controller besides the baseline"),
 ])
-def test_cli_usage_errors_exit_1_without_login(cli, capsys, argv, message):
-    add, _c, deployments, run = cli
+def test_cli_usage_errors_exit_1_without_login(compare_cli, capsys, argv, message):
+    add, _c, deployments, run = compare_cli
     two_controllers(add)
     logins = []
     assert run(argv, tokens=lambda c: logins.append(c)) == 1
@@ -546,25 +475,25 @@ def test_cli_usage_errors_exit_1_without_login(cli, capsys, argv, message):
     assert all(d.calls == [] for d in deployments.values())
 
 
-def test_cli_compare_flag_is_an_accepted_alias(cli, capsys):
-    add, _c, _d, run = cli
+def test_the_retired_compare_flag_is_rejected(compare_cli, capsys):
+    add, _c, _d, run = compare_cli
     two_controllers(add)
-    code = run(["--compare-controllers", "--baseline-controller", "controller_a", "--all",
-                "--delay", "0", "-o", "alias"])
-    assert code == 2
-    assert "Baseline controller controller_a" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as exc:
+        run(["--compare-controllers", "--baseline-controller", "controller_a", "--all"])
+    assert exc.value.code == 2
+    assert "unrecognized arguments: --compare-controllers" in capsys.readouterr().err
 
 
-def test_cli_missing_baseline_lists_the_configured_controllers(cli, capsys):
-    add, _c, _d, run = cli
+def test_cli_missing_baseline_lists_the_configured_controllers(compare_cli, capsys):
+    add, _c, _d, run = compare_cli
     two_controllers(add)
     run(["--all"])
     err = capsys.readouterr().err
     assert "--baseline-controller" in err and "cct-site-audit" in err
 
 
-def test_cli_login_failure_on_one_controller_still_writes_report(cli, tmp_path, capsys):
-    add, _c, _d, run = cli
+def test_cli_login_failure_on_one_controller_still_writes_report(compare_cli, tmp_path, capsys):
+    add, _c, _d, run = compare_cli
     add("controller_a", "3.1.6")
     add("controller_b", "3.1.6")
     add("controller_c", "3.1.6")
@@ -582,8 +511,8 @@ def test_cli_login_failure_on_one_controller_still_writes_report(cli, tmp_path, 
     assert (tmp_path / "partial.xlsx").is_file()
 
 
-def test_cli_site_audit_mode_is_unchanged(cli, capsys):
-    add, _c, _d, run = cli
+def test_cli_site_audit_mode_is_unchanged(compare_cli, capsys):
+    add, _c, _d, run = compare_cli
     two_controllers(add)
     code = run(["--list-settings"])
     assert code == 0
@@ -594,4 +523,4 @@ def test_help_mentions_the_mode(capsys):
     with pytest.raises(SystemExit):
         settings_audit.main(["--help"])
     out = capsys.readouterr().out
-    assert "--compare-controllers" in out and "--baseline-controller" in out
+    assert "--compare-controllers" not in out and "--baseline-controller" in out

@@ -13,6 +13,7 @@ import requests
 import catalyst_endpoints
 import catalyst_versions
 import config
+from audit_helpers import Reply, controller_for
 from catalyst_endpoints import EndpointUnavailable, call_variants, endpoint_url, paginate
 from catalyst_versions import (
     ApiVersion,
@@ -39,27 +40,6 @@ from task_status import (
 
 RELEASES = ["2.3.7.9", "2.3.7.11", "3.1.6", "3.2.3"]
 TOKEN = "tok"
-
-
-class Reply:
-    def __init__(self, body=None, status=200):
-        self._body = body
-        self.status_code = status
-        self.text = json.dumps(body) if body is not None else ""
-        self.headers = {}
-
-    def json(self):
-        if self._body is None:
-            raise ValueError("no body")
-        return self._body
-
-    def raise_for_status(self):
-        if not 200 <= self.status_code < 300:
-            raise requests.exceptions.HTTPError(f"Status {self.status_code}")
-
-
-def controller_for(release, name="lab"):
-    return Controller(name, f"{name}.example.test", 443, "Basic x", False, api_version=release)
 
 
 class FakeController:
@@ -369,21 +349,6 @@ def test_path_parameters_are_quoted():
 
 
 @pytest.mark.parametrize("release,present", [
-    ("2.3.7.9", True),
-    ("2.3.7.11", True),
-    ("3.1.6", True),
-    ("3.2.3", False),
-])
-def test_legacy_network_settings_end_before_3_2_3(release, present):
-    controller = controller_for(release)
-    if present:
-        assert endpoint_url(controller, "network_settings_legacy").endswith("/api/v1/network")
-    else:
-        with pytest.raises(EndpointUnavailable):
-            endpoint_url(controller, "network_settings_legacy")
-
-
-@pytest.mark.parametrize("release,present", [
     ("2.3.7.9", False),
     ("2.3.7.11", False),
     ("3.1.6", False),
@@ -422,7 +387,7 @@ def test_every_operation_has_a_variant_for_every_release():
         assert variants, operation
     always = [
         op for op, variants in catalyst_endpoints.OPERATIONS.items()
-        if op not in ("site_location_server_settings", "network_settings_legacy")
+        if op != "site_location_server_settings"
     ]
     for release in RELEASES:
         controller = controller_for(release)
@@ -697,3 +662,12 @@ def test_paginate_uses_one_based_offsets_and_stops_on_short_page():
 def test_paginate_stops_after_an_exact_empty_page():
     pages = {1: [1, 2], 3: []}
     assert paginate(lambda offset, limit: pages[offset], limit=2) == [1, 2]
+
+
+def test_same_release_treats_an_unknown_side_as_the_same():
+    from catalyst_versions import ApiVersion, same_release
+
+    a = ApiVersion((3, 1, 6), source="detected")
+    assert same_release(a, ApiVersion((3, 1, 6, 0), source="override"))
+    assert not same_release(a, ApiVersion((3, 2, 3)))
+    assert same_release(None, a) and same_release(a, None)

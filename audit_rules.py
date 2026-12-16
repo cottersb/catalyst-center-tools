@@ -143,10 +143,6 @@ class RulesError(ValueError):
     """The rules config is not valid."""
 
 
-def rule_keys():
-    return [rule.key for rule in DEFAULT_RULES]
-
-
 def apply_overrides(overrides, rules=DEFAULT_RULES):
     """
     Rules with the changes from a config "rules" object applied.

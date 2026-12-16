@@ -14,25 +14,17 @@ Examples:
 import argparse
 import re
 import sys
-from datetime import datetime
 from pathlib import Path
 
 import config
-from auth import get_token
+from auth import login
 from device_power import (
     attach_inventory,
     collect_report_context,
     insert_power_remaining,
     parse_csv,
 )
-
-try:
-    from openpyxl import Workbook
-    from openpyxl.styles import Alignment
-
-    HAS_OPENPYXL = True
-except ImportError:
-    HAS_OPENPYXL = False
+from excel_util import HAS_OPENPYXL, MISSING_MESSAGE, Workbook, fit_columns, wrap_cells
 
 # A whole cell: 60, 804.5, -12, or 1,825. Not an IP, a date, or text with units.
 _PLAIN_NUMBER = re.compile(r"^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$")
@@ -117,16 +109,8 @@ def export_xlsx(headers, rows, path):
                 cell[0].number_format = "#,##0"
 
     sheet.freeze_panes = "A2"
-    for column in sheet.columns:
-        width = 0
-        for cell in column:
-            lines = str(cell.value or "").splitlines() or [""]
-            width = max(width, max(len(line) for line in lines))
-        sheet.column_dimensions[column[0].column_letter].width = min(width + 3, 90)
-
-    for row in sheet.iter_rows():
-        for cell in row:
-            cell.alignment = Alignment(vertical="top", wrap_text=True)
+    fit_columns(sheet, max_width=90)
+    wrap_cells(sheet)
 
     workbook.save(path)
     return True
@@ -169,10 +153,8 @@ def build_parser():
 
 
 def _run_one(args, controller, multiple):
-    try:
-        token = get_token(controller)
-    except Exception as e:
-        print(f"Error obtaining token: {e}", file=sys.stderr)
+    token = login(controller)
+    if token is None:
         return 1
 
     try:
@@ -182,14 +164,9 @@ def _run_one(args, controller, multiple):
             timeout=args.timeout,
             controller=controller,
         )
-        if isinstance(columns, dict):
-            usage_name = columns.get("usage") or ""
-            budget_name = columns.get("budget") or ""
-            consumed_name = columns.get("consumed") or ""
-        else:
-            usage_name = columns or ""
-            budget_name = ""
-            consumed_name = ""
+        usage_name = columns.get("usage") or ""
+        budget_name = columns.get("budget") or ""
+        consumed_name = columns.get("consumed") or ""
         print(f"Inventory: {len(devices)} device(s)")
         headers, rows = parse_csv(csv_text)
         print(f"PoE report rows: {len(rows)}")
@@ -211,15 +188,10 @@ def _run_one(args, controller, multiple):
         print("PoE report returned no rows; nothing to write.")
         return 0
 
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    base = config.location_output_base(
-        args.output or f"switch_power_{ts}",
-        controller,
-        multiple,
-    )
+    base = config.output_base(args.output, "switch_power", controller, multiple)
     path = Path(f"{base}.xlsx")
     if not export_xlsx(headers, rows, path):
-        print("openpyxl is required to write the Excel report", file=sys.stderr)
+        print(MISSING_MESSAGE, file=sys.stderr)
         return 1
     print(f"Wrote {len(rows)} row(s) to {path}")
     return 0
@@ -228,7 +200,7 @@ def _run_one(args, controller, multiple):
 def main(argv=None):
     args = build_parser().parse_args(argv)
     if not HAS_OPENPYXL:
-        print("openpyxl is required to write the Excel report", file=sys.stderr)
+        print(MISSING_MESSAGE, file=sys.stderr)
         return 1
     return config.run_for_controllers(args, _run_one)
 

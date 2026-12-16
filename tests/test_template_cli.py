@@ -7,20 +7,15 @@ import pytest
 import requests
 from openpyxl import load_workbook
 
-import audit_engine
 import settings_audit
-from test_controller_audit import Deployment
-from test_template_audit import PROJECT, TemplateServer, body
+from audit_helpers import PROJECT, Deployment, TemplateServer
+
+pytestmark = pytest.mark.usefixtures("no_sleep")
 
 TOKEN = "TOKEN-VALUE-0123456789"
 
 
-@pytest.fixture(autouse=True)
-def no_sleep(monkeypatch):
-    monkeypatch.setattr(audit_engine.time, "sleep", lambda s: None)
-
-
-class Fleet:
+class FederationWorld:
     def __init__(self, monkeypatch, tmp_path):
         self.monkeypatch, self.tmp_path = monkeypatch, tmp_path
         self.servers, self.deployments, self.blocks = {}, {}, []
@@ -53,7 +48,7 @@ class Fleet:
 
 @pytest.fixture
 def fleet(monkeypatch, tmp_path):
-    return Fleet(monkeypatch, tmp_path)
+    return FederationWorld(monkeypatch, tmp_path)
 
 
 def two_matching(fleet, **kwargs):
@@ -169,7 +164,7 @@ def test_unknown_baseline_and_missing_comparison_target(fleet, capsys):
 def test_names_that_are_not_four_letters_are_noted(fleet, capsys):
     two_matching(fleet)
     fleet.add("site_c").add("Access")
-    code = settings_audit.main(["--templates-only", "--baseline-controller", "ABCD", "--all", "-o", fleet.out()])
+    settings_audit.main(["--templates-only", "--baseline-controller", "ABCD", "--all", "-o", fleet.out()])
     out = capsys.readouterr().out
     assert "'site_c' is not a 4-letter site code" in out
     assert "ABCD" not in out.split("Note:")[1].split("\n")[0]

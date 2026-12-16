@@ -39,12 +39,12 @@ The project comes from TEMPLATE_PROJECT in controllers.env or --project.
 import argparse
 import re
 import sys
-from datetime import datetime
 from pathlib import Path
 
 import audit_console
 import audit_rules
 from audit_console import say
+from excel_util import HAS_OPENPYXL, MISSING_MESSAGE
 
 try:
     import audit_cli
@@ -90,11 +90,6 @@ def build_parser(prog=None):
         metavar="NAME",
         help="The controller (NAME= label in controllers.env) that is the reference. "
         "Required. It is always included; the others come from --controller / --all.",
-    )
-    compare.add_argument(
-        "--compare-controllers",
-        action="store_true",
-        help="Accepted for compatibility; comparing controllers is all this command does.",
     )
     templates = parser.add_argument_group("template audit (off unless --templates)")
     templates.add_argument(
@@ -225,14 +220,6 @@ def print_template_summary(result, limit=25):
         say(line)
 
 
-def _worst(*statuses):
-    """Exit statuses combine to the most serious: 1 (cannot run), then 2 (findings), then 0."""
-    present = [s for s in statuses if s is not None]
-    if 1 in present:
-        return 1
-    return 2 if 2 in present else 0
-
-
 def _compare_controllers(args):
     parser = args._parser
     cfg = args._config
@@ -249,8 +236,7 @@ def _compare_controllers(args):
     if args.max_diff_lines is not None and args.max_diff_lines < 1:
         return audit_console.fail(parser, "--max-diff-lines must be 1 or more.")
 
-    delay = args.delay if args.delay is not None else cfg.get("delay", audit_engine.DEFAULT_DELAY)
-    retries = args.retries if args.retries is not None else cfg.get("retries", audit_engine.DEFAULT_RETRIES)
+    delay, retries = audit_cli.pacing(args, cfg)
     settings_result = template_result = None
     try:
         configured = config.load_controllers()
@@ -321,8 +307,7 @@ def _compare_controllers(args):
     ) as exc:
         return audit_console.fail(parser, str(exc))
 
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    path = Path(f"{args.output or f'controller_audit_{ts}'}.xlsx")
+    path = Path(f"{args.output or f'controller_audit_{config.timestamp()}'}.xlsx")
     if template_result is None:
         written = audit_report.write_compare_workbook(settings_result, path)
     elif settings_result is None:
@@ -330,17 +315,18 @@ def _compare_controllers(args):
     else:
         written = audit_template_report.write_combined_workbook(settings_result, template_result, path)
     if not written:
-        print("Error: openpyxl is required to write the Excel report", file=sys.stderr)
+        print(f"Error: {MISSING_MESSAGE}", file=sys.stderr)
         return 1
     if settings_result is not None:
         print_compare_summary(settings_result, None)
     if template_result is not None:
         print_template_summary(template_result)
     say(f"Report: {path}")
-    return _worst(
-        settings_result.exit_status if settings_result is not None else None,
-        template_result.exit_status if template_result is not None else None,
-    )
+    status = 0
+    for part in (settings_result, template_result):
+        if part is not None:
+            status = config.worst_status(status, part.exit_status)
+    return status
 
 
 def main(argv=None, *, prog=None):
@@ -377,8 +363,8 @@ def main(argv=None, *, prog=None):
             f"{', '.join(wrong)} apply to the template audit. Add --templates "
             "(or --templates-only) to run it.",
         )
-    if not audit_report.HAS_OPENPYXL:
-        print("Error: openpyxl is required to write the Excel report", file=sys.stderr)
+    if not HAS_OPENPYXL:
+        print(f"Error: {MISSING_MESSAGE}", file=sys.stderr)
         return 1
     return _compare_controllers(args)
 

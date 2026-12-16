@@ -26,11 +26,10 @@ import time
 
 import requests
 
+import catalyst_endpoints
 import config
-from devices import _device_uuid, get_all_devices
-
-# Same page cap and 1-based offset as device inventory.
-max_limit = 500
+from auth import auth_headers
+from devices import device_uuid, get_all_devices
 
 # Poll interval while a report execution is queued or running.
 report_poll_seconds = 5
@@ -54,14 +53,6 @@ _IP_IN_CELL = re.compile(r"\d+\.\d+\.\d+")
 _DATE_IN_CELL = re.compile(r"\d{4}-\d{2}-\d{2}")
 _BUDGET_WORDS = ("budget", "allocated", "allocation")
 _CONSUMED_WORDS = ("consumed", "consumption")
-
-
-def _auth_headers(token):
-    return {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "X-Auth-Token": token,
-    }
 
 
 def _response_error(response):
@@ -90,7 +81,7 @@ def _header_key(header):
 
 def _request(method, url, token, **kwargs):
     controller = config.resolve_controller(kwargs.pop("controller", None))
-    headers = _auth_headers(token)
+    headers = auth_headers(token)
     extra = kwargs.pop("headers", None)
     if extra:
         for key, value in extra.items():
@@ -329,16 +320,13 @@ def get_modules(token, device_id, controller=None):
     if not device_id:
         raise Exception("device_id is required to list modules")
 
-    offset = 1
-    modules = []
-
-    while True:
+    def fetch_page(offset, limit):
         response = _request(
             "GET",
             controller.modules_url,
             token,
             controller=controller,
-            params={"deviceId": device_id, "offset": offset, "limit": max_limit},
+            params={"deviceId": device_id, "offset": offset, "limit": limit},
         )
         data = _json_body(response, f"fetch modules for {device_id}")
         items = data.get("response") if isinstance(data, dict) else None
@@ -346,13 +334,9 @@ def get_modules(token, device_id, controller=None):
             items = []
         elif not isinstance(items, list):
             items = [items]
+        return items
 
-        modules.extend(item for item in items if isinstance(item, dict))
-        if len(items) < max_limit:
-            break
-        offset += max_limit
-
-    return modules
+    return [item for item in catalyst_endpoints.paginate(fetch_page) if isinstance(item, dict)]
 
 
 def get_equipment(token, device_id, equipment_type="PowerSupply", controller=None):
@@ -828,27 +812,6 @@ def _delete_finished_report(token, report_id, controller=None):
         print(f"Warning: could not delete PoE report {report_id}: {e}")
 
 
-def run_poe_report(token, site="Global", timeout=600, name=None, controller=None):
-    """
-    Create the PoE report, wait, download CSV, then delete the configuration.
-
-    The report is left in place when the download does not succeed.
-
-    Returns:
-        tuple[str, str]: CSV text, usage-column display name from view metadata (may be empty)
-    """
-    controller = config.resolve_controller(controller)
-    report_id, columns = _submit_poe_report(token, site, name, controller=controller)
-    try:
-        execution_id = wait_for_execution(token, report_id, timeout, controller=controller)
-        csv_text = download_report_csv(token, report_id, execution_id, controller=controller)
-    except Exception as e:
-        print(f"Left PoE report {report_id} in place: {e}")
-        raise
-    _delete_finished_report(token, report_id, controller=controller)
-    return csv_text, columns.get("usage") or ""
-
-
 def load_switch_psus(token, devices, stop_event=None, controller=None):
     """
     PSU cache for inventory switches, in list order.
@@ -866,7 +829,7 @@ def load_switch_psus(token, devices, stop_event=None, controller=None):
             continue
         if _as_text(device.get("family")).strip() != SWITCH_FAMILY:
             continue
-        uuid = _device_uuid(device)
+        uuid = device_uuid(device)
         if not uuid:
             continue
         supplies, error = load_psus(token, uuid, controller=controller)
@@ -1217,7 +1180,7 @@ def _dedupe_devices(devices):
     seen = set()
     unique = []
     for device in devices or []:
-        key = _device_uuid(device) or id(device)
+        key = device_uuid(device) or id(device)
         if key in seen:
             continue
         seen.add(key)
@@ -1302,7 +1265,7 @@ def attach_inventory(headers, rows, devices, token, psu_cache=None, controller=N
         supplies = []
         errors = []
         for device in matched:
-            uuid = _device_uuid(device)
+            uuid = device_uuid(device)
             if not uuid:
                 errors.append("missing device id")
                 continue

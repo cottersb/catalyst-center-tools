@@ -31,19 +31,22 @@ def add_common_arguments(parser, output_help):
         "--delay",
         type=float,
         default=None,
-        help="Minimum seconds between requests (default: 0.1)",
+        help=f"Minimum seconds between requests (default: {audit_engine.DEFAULT_DELAY})",
     )
     common.add_argument(
         "--retries",
         type=int,
         default=None,
-        help="Retries per request on 429, gateway errors and connection errors (default: 3)",
+        help=(
+            "Retries per request on 429, gateway errors and connection errors "
+            f"(default: {audit_engine.DEFAULT_RETRIES})"
+        ),
     )
     common.add_argument(
         "--timeout",
         type=float,
-        default=60,
-        help="Seconds to wait for each request (default: 60)",
+        default=audit_engine.DEFAULT_TIMEOUT,
+        help=f"Seconds to wait for each request (default: {audit_engine.DEFAULT_TIMEOUT})",
     )
     common.add_argument(
         "--list-settings",
@@ -57,6 +60,13 @@ def load_rules(args):
     """Read --config and apply its rule overrides: sets args._config and args._rules."""
     args._config = audit_rules.load_config(args.config) if args.config else {}
     args._rules = audit_rules.apply_overrides(args._config.get("rules"))
+
+
+def pacing(args, cfg):
+    """(delay, retries): the command-line value, else the config file's, else the default."""
+    delay = args.delay if args.delay is not None else cfg.get("delay", audit_engine.DEFAULT_DELAY)
+    retries = args.retries if args.retries is not None else cfg.get("retries", audit_engine.DEFAULT_RETRIES)
+    return delay, retries
 
 
 def print_settings(rules):

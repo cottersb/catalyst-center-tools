@@ -7,21 +7,24 @@ import audit_report
 import audit_rules
 import audit_template_content as content
 import audit_template_rules as rules_mod
-from audit_report import HAS_OPENPYXL, _finish, _put
 from audit_template_engine import (
     DIFFERS, ERROR, EXTRA, KINDS, LOW, MISSING, NA, PRESENT, SAME, FAIL,
 )
-
-if HAS_OPENPYXL:
-    from openpyxl import Workbook
-    from openpyxl.styles import Font, PatternFill
+from excel_util import (
+    HAS_OPENPYXL,
+    Font,
+    Workbook,
+    finish_sheet,
+    put_cell,
+    solid_fill,
+    write_table,
+)
 
 _COLORS = {
     PRESENT: "C6EFCE", SAME: "C6EFCE",
     MISSING: "FFC7CE", EXTRA: "FFEB9C", DIFFERS: "FFC7CE", FAIL: "FFC7CE",
     ERROR: "FFEB9C", LOW: "DDEBF7", NA: "D9D9D9",
 }
-_FILLS = {}
 
 VERSION_NOTE = (
     "Template content is read for the latest committed version of each template "
@@ -50,14 +53,13 @@ KIND_LABELS = {
 
 
 def _fill(status):
-    if status not in _FILLS and status in _COLORS:
-        _FILLS[status] = PatternFill("solid", start_color=_COLORS[status], end_color=_COLORS[status])
-    return _FILLS.get(status)
+    color = _COLORS.get(str(status))
+    return solid_fill(color) if color else None
 
 
 def _paint(sheet, row, column, value):
-    cell = _put(sheet, row, column, value)
-    fill = _fill(str(value))
+    cell = put_cell(sheet, row, column, value)
+    fill = _fill(value)
     if fill is not None:
         cell.fill = fill
     return cell
@@ -135,22 +137,22 @@ def fill_summary(summary, result, start, standalone):
     """Write the template part of the Summary sheet from row `start`. Returns the next free row."""
     row = start
     for label, value in _summary_rows(result, standalone):
-        _put(summary, row, 1, label).font = Font(bold=True)
-        _put(summary, row, 2, value)
+        put_cell(summary, row, 1, label).font = Font(bold=True)
+        put_cell(summary, row, 2, value)
         row += 1
     row += 1
     for column, header in enumerate(("Controller", "Role", "Release", "Project", "Templates", "Note"), start=1):
-        _put(summary, row, column, header).font = Font(bold=True)
+        put_cell(summary, row, column, header).font = Font(bold=True)
     for entry in result.entries:
         row += 1
         values = (entry.name, entry.role, entry.release or "unknown", entry.project,
                   entry.templates, entry.note)
         for column, value in enumerate(values, start=1):
-            _put(summary, row, column, value)
+            put_cell(summary, row, column, value)
     row += 2
     for status, text in LEGEND:
         _paint(summary, row, 1, status)
-        _put(summary, row, 2, text)
+        put_cell(summary, row, 2, text)
         row += 1
     return row
 
@@ -181,7 +183,7 @@ def write_combined_workbook(settings_result, result, path):
     workbook = audit_report.build_compare_workbook(settings_result)
     summary = workbook["Summary"]
     row = summary.max_row + 2
-    _put(summary, row, 1, "CLI templates").font = Font(bold=True, size=12)
+    put_cell(summary, row, 1, "CLI templates").font = Font(bold=True, size=12)
     fill_summary(summary, result, row + 1, standalone=False)
     add_template_sheets(workbook, result, failures_title="Template failures", rules_title="Template rules")
     workbook.save(Path(path))
@@ -193,25 +195,25 @@ def add_template_sheets(workbook, result, *, failures_title, rules_title):
     heads = _heads(result)
     matrix = workbook.create_sheet("Templates")
     column = 1
-    _put(matrix, 1, column, "Match key")
+    put_cell(matrix, 1, column, "Match key")
     for head in heads:
         column += 1
-        _put(matrix, 1, column, head)
+        put_cell(matrix, 1, column, head)
     for name in controllers:
         column += 1
-        _put(matrix, 1, column, f"{name} template name")
+        put_cell(matrix, 1, column, f"{name} template name")
     compared = [n for n in controllers if n != result.baseline]
     for name in compared:
         column += 1
-        _put(matrix, 1, column, f"{name} content")
+        put_cell(matrix, 1, column, f"{name} content")
     column += 1
-    _put(matrix, 1, column, "Naming findings")
+    put_cell(matrix, 1, column, "Naming findings")
     naming = {}
     for f in result.problems():
         if f.kind == "naming":
             naming.setdefault((f.match_key, f.controller), []).append(f"{f.template} -> {f.suggestion}")
     for row, (key, display) in enumerate(result.keys, start=2):
-        _put(matrix, row, 1, display)
+        put_cell(matrix, row, 1, display)
         column = 1
         for name in controllers:
             column += 1
@@ -222,7 +224,7 @@ def add_template_sheets(workbook, result, *, failures_title, rules_title):
             column += 1
             cell = result.cells.get((key, name))
             if cell is not None:
-                _put(matrix, row, column, cell.name or cell.note)
+                put_cell(matrix, row, column, cell.name or cell.note)
         for name in compared:
             column += 1
             cell = result.cells.get((key, name))
@@ -232,46 +234,41 @@ def add_template_sheets(workbook, result, *, failures_title, rules_title):
         for name in controllers:
             for text in naming.get((key, name), []):
                 notes.append(f"{name}: {text}")
-        _put(matrix, row, column + 1, "\n".join(notes))
-    _finish(matrix)
+        put_cell(matrix, row, column + 1, "\n".join(notes))
+    finish_sheet(matrix)
 
     diffs = workbook.create_sheet("Content diffs")
-    headers = ["Match key", "Controller", "Release", "Template", "Aspect", "Severity", "Detail",
-               "Baseline value", "Value", f"Baseline hash (sha256, first {content.HASH_LENGTH})",
-               f"Hash (sha256, first {content.HASH_LENGTH})", f"Unified diff (up to {result.max_diff_lines} lines)"]
-    for column, header in enumerate(headers, start=1):
-        _put(diffs, 1, column, header)
-    for row, values in enumerate(diff_rows(result), start=2):
-        for column, value in enumerate(values, start=1):
-            if column == 6:
-                _paint(diffs, row, column, value)
-            else:
-                _put(diffs, row, column, value)
-    _finish(diffs)
+    write_table(
+        diffs,
+        ["Match key", "Controller", "Release", "Template", "Aspect", "Severity", "Detail",
+         "Baseline value", "Value", f"Baseline hash (sha256, first {content.HASH_LENGTH})",
+         f"Hash (sha256, first {content.HASH_LENGTH})",
+         f"Unified diff (up to {result.max_diff_lines} lines)"],
+        diff_rows(result),
+        fills={6: _fill},
+    )
+    finish_sheet(diffs)
 
     failures = workbook.create_sheet(failures_title)
-    headers = ["Controller", "Finding", "Severity", "Match key", "Template", "Release", "Detail",
-               "Suggested name"]
-    for column, header in enumerate(headers, start=1):
-        _put(failures, 1, column, header)
-    for row, values in enumerate(failure_rows(result), start=2):
-        for column, value in enumerate(values, start=1):
-            if column == 3:
-                _paint(failures, row, column, value)
-            else:
-                _put(failures, row, column, value)
-    _finish(failures)
+    write_table(
+        failures,
+        ["Controller", "Finding", "Severity", "Match key", "Template", "Release", "Detail",
+         "Suggested name"],
+        failure_rows(result),
+        fills={3: _fill},
+    )
+    finish_sheet(failures)
 
     rules_sheet = workbook.create_sheet(rules_title)
-    for column, header in enumerate(("Naming rule", "Description", "Mode"), start=1):
-        _put(rules_sheet, 1, column, header)
-    for row, (key, label, mode, description) in enumerate(
-        rules_mod.describe_naming_rules(result.naming_rules), start=2
-    ):
-        _put(rules_sheet, row, 1, key)
-        _put(rules_sheet, row, 2, f"{label}: {description}")
-        _put(rules_sheet, row, 3, mode)
-    _finish(rules_sheet)
+    write_table(
+        rules_sheet,
+        ["Naming rule", "Description", "Mode"],
+        [
+            (key, f"{label}: {description}", mode)
+            for key, label, mode, description in rules_mod.describe_naming_rules(result.naming_rules)
+        ],
+    )
+    finish_sheet(rules_sheet)
 
 
 if __name__ == "__main__":

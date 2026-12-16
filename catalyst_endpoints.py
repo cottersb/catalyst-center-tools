@@ -21,7 +21,7 @@ To support a new release, extend the since/until ranges. To add an endpoint
 from dataclasses import dataclass
 from urllib.parse import quote
 
-from catalyst_versions import compare, get_api_version
+from catalyst_versions import compare, get_api_version, host_key
 
 # HTTP statuses that mean "this path does not exist here" rather than "the call failed".
 MISSING_STATUSES = (404, 405, 410, 501)
@@ -127,12 +127,6 @@ OPERATIONS = {
     "site_location_server_settings": (
         Variant(f"{_INTENT}/sites/{{site_id}}/locationServerSettings", since=(3, 2)),
     ),
-    # Combined settings read keyed by siteId query. Present through 3.1.6, absent
-    # from the 3.2.3 API description. The exact 3.2.x release that dropped it is
-    # not known, so 3.2.3 is used as the first release without it.
-    "network_settings_legacy": (
-        Variant(f"{_INTENT}/network", until=(3, 2, 3)),
-    ),
 
     # Template Programmer (CLI templates), for the template audit. Every path
     # below is in the published API description of all four tested releases.
@@ -160,10 +154,6 @@ def reset_preferences():
     _preferred.clear()
 
 
-def _host_key(controller):
-    return (getattr(controller, "ip", None), getattr(controller, "port", None))
-
-
 def variants_for(controller, operation):
     """Variants documented for the controller's release, in order."""
     try:
@@ -177,7 +167,7 @@ def variants_for(controller, operation):
             f"{operation} is not available on Catalyst Center "
             f"{get_api_version(controller).text}"
         )
-    chosen = _preferred.get(_host_key(controller) + (operation,))
+    chosen = _preferred.get(host_key(controller) + (operation,))
     if chosen in available:
         available.remove(chosen)
         available.insert(0, chosen)
@@ -215,20 +205,21 @@ def call_variants(controller, operation, call, **path_params):
         url = f"{controller.base_url}{_fill(variant.path, path_params)}"
         response = call(url, variant)
         if not is_missing(response):
-            _preferred[_host_key(controller) + (operation,)] = variant
+            _preferred[host_key(controller) + (operation,)] = variant
             return response, variant
         if first is None:
             first = (response, variant)
     return first
 
 
-def paginate(fetch, limit=PAGE_LIMIT, start=PAGE_START):
+def paginate(fetch, limit=None, start=PAGE_START):
     """
     Collect every item from a paged list.
 
     fetch(offset, limit) returns one page as a list. Paging stops on a short
     page. Offsets are 1-based record numbers, as on the Intent list APIs.
     """
+    limit = PAGE_LIMIT if limit is None else limit
     items = []
     offset = start
     while True:

@@ -84,11 +84,12 @@ class ApiVersion:
         """True when the number is one of SUPPORTED_RELEASES."""
         return any(compare(self.number, parse_version(r)) == 0 for r in SUPPORTED_RELEASES)
 
-    def at_least(self, version):
-        return compare(self.number, version) >= 0
 
-    def before(self, version):
-        return compare(self.number, version) < 0
+def same_release(left, right):
+    """True when two ApiVersions are the same release. An unknown (None) side counts as the same."""
+    if left is None or right is None:
+        return True
+    return compare(left.number, right.number) == 0
 
 
 def nearest_release(number):
@@ -120,7 +121,8 @@ def normalize_override(value):
     return format_version(number)
 
 
-def _controller_key(controller):
+def host_key(controller):
+    """Key of the host a controller points at (address and port)."""
     return (getattr(controller, "ip", None), getattr(controller, "port", None))
 
 
@@ -146,13 +148,13 @@ def get_api_version(controller):
     override = getattr(controller, "api_version", "") or ""
     if override:
         return ApiVersion(parse_version(override), source="override")
-    found = _detected.get(_controller_key(controller))
+    found = _detected.get(host_key(controller))
     return found or baseline_version()
 
 
 def set_detected(controller, number):
     version = ApiVersion(tuple(number), source="detected")
-    _detected[_controller_key(controller)] = version
+    _detected[host_key(controller)] = version
     return version
 
 
@@ -188,7 +190,7 @@ def detect_version(controller, token):
         _warn_untested(controller, version)
         return version
 
-    cached = _detected.get(_controller_key(controller))
+    cached = _detected.get(host_key(controller))
     if cached:
         return cached
 
@@ -213,7 +215,7 @@ def detect_version(controller, token):
             return version
 
     _warn_once(
-        ("undetected",) + _controller_key(controller),
+        ("undetected",) + host_key(controller),
         f"could not read the release from {controller.ip}; assuming {BASELINE_RELEASE} behaviour. "
         "Set CATALYST_API_VERSION to choose one.",
     )

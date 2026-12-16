@@ -35,7 +35,8 @@ import sys
 from pathlib import Path
 
 import config
-from auth import get_token
+from auth import login
+from csv_util import write_csv
 from sites import (
     build_update_payload,
     extract_task_id,
@@ -60,21 +61,19 @@ CSV_FIELDS = [
 def export_buildings(path, token, controller=None):
     """Write all buildings currently in Catalyst Center to CSV."""
     buildings = get_buildings(token, controller=controller)
-    path = Path(path)
-    with path.open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=CSV_FIELDS, extrasaction="ignore")
-        writer.writeheader()
-        for b in buildings:
-            writer.writerow({
-                "site_id": b.get("site_id") or "",
-                "name": b.get("name") or "",
-                "parent_name": b.get("parent_name") or "",
-                "site_name_hierarchy": b.get("site_name_hierarchy") or "",
-                "address": b.get("address") or "",
-                "latitude": "" if b.get("latitude") is None else b.get("latitude"),
-                "longitude": "" if b.get("longitude") is None else b.get("longitude"),
-                "country": b.get("country") or "",
-            })
+    write_csv(path, CSV_FIELDS, [
+        {
+            "site_id": b.get("site_id") or "",
+            "name": b.get("name") or "",
+            "parent_name": b.get("parent_name") or "",
+            "site_name_hierarchy": b.get("site_name_hierarchy") or "",
+            "address": b.get("address") or "",
+            "latitude": "" if b.get("latitude") is None else b.get("latitude"),
+            "longitude": "" if b.get("longitude") is None else b.get("longitude"),
+            "country": b.get("country") or "",
+        }
+        for b in buildings
+    ])
     print(f"Exported {len(buildings)} building(s) to {path}")
     return len(buildings)
 
@@ -352,22 +351,9 @@ def build_parser():
     return parser
 
 
-def main(argv=None):
-    parser = build_parser()
-    args = parser.parse_args(argv)
-
-    try:
-        selected = config.select_controllers(names=args.controller, allow_all=False)
-    except (config.ControllerConfigError, config.ControllerSelectionError) as e:
-        print(f"Error: {e}", file=sys.stderr)
-        return 1
-    controller = selected[0]
-    print(f"Controller {controller.name} ({controller.ip})")
-
-    try:
-        token = get_token(controller)
-    except Exception as e:
-        print(f"Error obtaining token: {e}", file=sys.stderr)
+def _run_one(args, controller, multiple):
+    token = login(controller)
+    if token is None:
         return 1
 
     try:
@@ -375,25 +361,26 @@ def main(argv=None):
             export_buildings(args.output, token, controller=controller)
             return 0
 
-        if args.command == "apply":
-            summary = apply_updates(
-                args.input,
-                token,
-                commit=args.commit,
-                skip_unchanged=not args.force,
-                wait_tasks=not args.no_wait,
-                controller=controller,
-            )
-            # Non-zero if anything failed or was unmatched (so automation can catch it)
-            if summary["failed"] or summary["unmatched"]:
-                return 2
-            return 0
-
-        parser.error(f"Unknown command: {args.command}")
-        return 1
+        summary = apply_updates(
+            args.input,
+            token,
+            commit=args.commit,
+            skip_unchanged=not args.force,
+            wait_tasks=not args.no_wait,
+            controller=controller,
+        )
+        # Non-zero if anything failed or was unmatched (so automation can catch it)
+        if summary["failed"] or summary["unmatched"]:
+            return 2
+        return 0
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    return config.run_for_controllers(args, _run_one, allow_all=False)
 
 
 if __name__ == "__main__":

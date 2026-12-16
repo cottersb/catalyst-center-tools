@@ -27,7 +27,6 @@ Not verified without a live controller:
   any published API description; 2.3.7.x returns them in its own task URLs.
 - The tasks-service body (`/dna/intent/api/v1/tasks/{id}`), used only as a last
   resort. Its normalization is best effort.
-- The exact 3.2.x release that dropped `GET /dna/intent/api/v1/network`.
 - Report view and field names for the PoE report on 3.x.
 - Behaviour of 2.3.7.11 and of releases between the four above.
 
@@ -76,7 +75,6 @@ Each takes the site id. Used by the settings audit (next section).
 | `site_image_distribution_settings` | `/sites/{id}/imageDistributionSettings` | yes | = | = | = |
 | `site_device_credentials` | `/sites/{id}/deviceCredentials` | yes | = | = | = |
 | `site_location_server_settings` | `/sites/{id}/locationServerSettings` | no | no | no | yes |
-| `network_settings_legacy` | `/network?siteId=` | yes | = | yes | no |
 
 Other differences found in the same comparison, not used by the tools:
 
@@ -102,8 +100,6 @@ Release behaviour:
   rule (`location_server`, off by default). On earlier releases the registry
   has no path for it, the audit sends no request, and the cell is `N/A`. A
   release outside the documented ranges that answers 404 is also `N/A`.
-- `network_settings_legacy` (the combined `/network?siteId=` read, gone from
-  3.2.3) is not used. The audit does not fall back to it.
 
 Body fields the default rules read (dotted paths under `response`):
 `ntp.servers`, `dns.domainName`, `dns.dnsServers` (or `dns.servers`),

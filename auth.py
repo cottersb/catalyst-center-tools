@@ -4,12 +4,25 @@ Handles token generation and management.
 """
 
 import json
+import sys
 
 import requests
 
 import catalyst_shapes
 import catalyst_versions
 import config
+
+
+def auth_headers(token, extra=None):
+    """JSON request headers carrying the X-Auth-Token. `extra` adds or replaces entries."""
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "X-Auth-Token": token,
+    }
+    if extra:
+        headers.update(extra)
+    return headers
 
 
 def get_token(controller=None):
@@ -54,3 +67,17 @@ def get_token(controller=None):
         raise Exception(f"Failed to obtain token: {str(e)}")
     except (json.JSONDecodeError, KeyError) as e:
         raise Exception(f"Failed to parse token response: {str(e)}")
+
+
+def login(controller=None, fetch=None):
+    """
+    Token for the controller, or None after printing the reason to stderr.
+
+    The shared first step of the CLI tools. `fetch` replaces get_token (the
+    audit commands pass their own so tests and wrappers can swap the login).
+    """
+    try:
+        return (fetch or get_token)(controller)
+    except Exception as e:
+        print(f"Error obtaining token: {e}", file=sys.stderr)
+        return None

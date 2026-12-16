@@ -11,6 +11,7 @@ import shlex
 import sys
 from pathlib import Path
 
+import audit_engine
 import config
 
 
@@ -467,7 +468,41 @@ def run_compare_controllers(ui):
     return args
 
 
+def audit_list_args(ui, *, naming_rules=False):
+    """The --list-* options only print what an audit checks, so they need no controller."""
+    if ui.confirm("Only list the settings the audit checks, then exit?"):
+        args = ["--list-settings"]
+    elif naming_rules and ui.confirm("Only list the template naming rules, then exit?"):
+        args = ["--list-naming-rules"]
+    else:
+        return None
+    config_file = ui.existing_file("Config file (JSON)", required=False)
+    if config_file:
+        args.extend(["--config", config_file])
+    return args
+
+
+def audit_pacing_args(ui):
+    """--delay, --retries and --timeout; left at their defaults the config file's values apply."""
+    args = []
+    delay = ui.number("Seconds between requests", audit_engine.DEFAULT_DELAY, kind=float, low=0)
+    if _changed(delay, audit_engine.DEFAULT_DELAY):
+        args.extend(["--delay", format_num(delay)])
+    retries = ui.number("Retries per request", audit_engine.DEFAULT_RETRIES, kind=int, low=0)
+    if _changed(retries, audit_engine.DEFAULT_RETRIES):
+        args.extend(["--retries", str(retries)])
+    timeout = ui.number(
+        "Timeout seconds per request", audit_engine.DEFAULT_TIMEOUT, kind=float, positive=True
+    )
+    if _changed(timeout, audit_engine.DEFAULT_TIMEOUT):
+        args.extend(["--timeout", format_num(timeout)])
+    return args
+
+
 def form_compare_controllers(ui):
+    listing = audit_list_args(ui, naming_rules=True)
+    if listing:
+        return listing
     controllers = require_controllers(ui)
     baseline = audit_baseline_controller(ui, controllers)
     others = [c.name for c in controllers if c.name != baseline]
@@ -501,6 +536,7 @@ def form_compare_controllers(ui):
         if lines != 40:
             args.extend(["--max-diff-lines", str(lines)])
 
+    args.extend(audit_pacing_args(ui))
     output = ui.optional("Output base name", "controller_audit_TIMESTAMP")
     if output:
         args.extend(["-o", output])
@@ -540,6 +576,9 @@ def run_site_audit(ui):
 
 
 def form_site_audit(ui):
+    listing = audit_list_args(ui)
+    if listing:
+        return listing
     controllers = require_controllers(ui)
     config_file = ui.existing_file("Config file (JSON)", required=False)
     if config_file:
@@ -565,6 +604,7 @@ def form_site_audit(ui):
         for kind in types:
             args.extend(["--type", kind])
 
+    args.extend(audit_pacing_args(ui))
     output = ui.optional("Output base name", "site_audit_TIMESTAMP")
     if output:
         args.extend(["-o", output])
@@ -692,6 +732,8 @@ TOOLS = (
             "Deployment specific settings (NTP, AAA, DNS, DHCP, banner, ...) only need to be set; on/off and fixed settings must match the baseline.",
             "config file — optional JSON with rule overrides, template_projects and template_naming (Advanced). See audit.example.json.",
             "CLI templates (optional) — also compares the templates of one Template Programmer project with the baseline controller: names containing the site code (the controller's 4-letter NAME), templates missing or extra, and content differences (latest committed version, site code ignored). Asks for the project name(s); a blank answer uses TEMPLATE_PROJECT from controllers.env. Advanced can skip the settings checks and set the diff length.",
+            "pacing — seconds between requests, retries and timeout per request (Advanced).",
+            "list only — Advanced can print the settings checked, or the template naming rules, without contacting a controller.",
             "output — base file name (default: controller_audit_TIMESTAMP).",
         ),
         "run": run_compare_controllers,
@@ -708,6 +750,8 @@ TOOLS = (
             "config file — optional JSON with rule overrides, baseline and site filters (Advanced).",
             "sites — full names, ids or globs, one per line (default: every site).",
             "site types — area, building, floor (default: all).",
+            "pacing — seconds between requests, retries and timeout per request (Advanced).",
+            "list only — Advanced can print the settings checked without contacting a controller.",
             "output — base file name (default: site_audit_TIMESTAMP).",
             LOCATION_HELP,
         ),

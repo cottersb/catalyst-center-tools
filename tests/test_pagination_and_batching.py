@@ -1,6 +1,7 @@
 import pytest
 
-from devices import get_all_device_uuids, get_all_devices
+from auth import auth_headers
+from devices import device_index, get_all_devices
 from run_commands import (
     aggregate_device_data,
     build_parser,
@@ -12,12 +13,12 @@ from task_status import extract_file_id
 MOCK_TOKEN = "mock-token"
 
 
-def test_get_all_device_uuids_pagination(make_mock_requests):
+def test_get_all_devices_pagination(make_mock_requests):
     make_mock_requests(total=1205)
-    uuids = get_all_device_uuids(token=MOCK_TOKEN)
-    assert len(uuids) == 1205
-    assert uuids[0] == "dev-1"
-    assert uuids[-1] == "dev-1205"
+    devices = get_all_devices(token=MOCK_TOKEN)
+    assert len(devices) == 1205
+    assert devices[0]["id"] == "dev-1"
+    assert devices[-1]["id"] == "dev-1205"
 
 
 def test_get_all_devices_includes_inventory_fields(make_mock_requests):
@@ -78,18 +79,18 @@ def test_resolve_commands_defaults_when_empty():
     assert commands == ["show version", "show inventory"]
 
 
-def test_get_all_device_uuids_exact_limit(make_mock_requests):
+def test_get_all_devices_exact_limit(make_mock_requests):
     make_mock_requests(total=500)
-    uuids = get_all_device_uuids(token=MOCK_TOKEN)
-    assert len(uuids) == 500
-    assert uuids[0] == "dev-1"
-    assert uuids[-1] == "dev-500"
+    devices = get_all_devices(token=MOCK_TOKEN)
+    assert len(devices) == 500
+    assert devices[0]["id"] == "dev-1"
+    assert devices[-1]["id"] == "dev-500"
 
 
-def test_get_all_device_uuids_no_devices(make_mock_requests):
+def test_get_all_devices_no_devices(make_mock_requests):
     make_mock_requests(total=0)
     with pytest.raises(Exception) as exc:
-        get_all_device_uuids(token=MOCK_TOKEN)
+        get_all_devices(token=MOCK_TOKEN)
     assert "No devices found" in str(exc.value)
 
 
@@ -125,3 +126,30 @@ def test_aggregate_device_data_joins_inventory():
     assert len(rows) == 1
     assert rows[0]["hostname"] == "core-1"
     assert rows[0]["show version_response"] == "IOS XE ..."
+
+
+def test_device_index_skips_records_without_an_id():
+    devices = [{"id": "a"}, {"hostname": "no-id"}, {"instanceUuid": "b"}]
+    by_uuid, uuids = device_index(devices)
+    assert uuids == ["a", "b"]
+    assert by_uuid["b"] is devices[2]
+
+
+def test_auth_headers_carry_the_token_and_extras():
+    headers = auth_headers("tok", extra={"__runsync": "true"})
+    assert headers["X-Auth-Token"] == "tok"
+    assert headers["Accept"] == "application/json"
+    assert headers["__runsync"] == "true"
+    assert "__runsync" not in auth_headers("tok")
+
+
+def test_main_reports_devices_without_uuids_on_stderr(monkeypatch, capsys):
+    import auth
+    import run_commands
+
+    monkeypatch.setattr(auth, "get_token", lambda controller: MOCK_TOKEN)
+    monkeypatch.setattr(run_commands, "get_all_devices", lambda token, controller=None: [{"hostname": "x"}])
+    assert main(["show version"]) == 1
+    captured = capsys.readouterr()
+    assert "No devices with UUIDs found" in captured.err
+    assert "No devices with UUIDs found" not in captured.out

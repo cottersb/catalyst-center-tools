@@ -28,19 +28,19 @@ Examples:
 
 import argparse
 import sys
-from datetime import datetime
 from pathlib import Path
 
 import audit_console
 import audit_rules
 from audit_console import say
+from excel_util import HAS_OPENPYXL, MISSING_MESSAGE
 
 try:
     import audit_cli
     import audit_engine
     import audit_report
     import config
-    from auth import get_token
+    from auth import get_token, login
 except Exception as _exc:  # config.py reads controllers.env while importing
     _IMPORT_ERROR = _exc
     get_token = None
@@ -128,14 +128,13 @@ def resolve_options(args, cfg, controller):
                 return source[name]
         return None
 
+    delay, retries = audit_cli.pacing(args, cfg)
     return {
         "baseline": pick("baseline", args.baseline),
         "sites": _as_list(pick("sites", args.site), "sites"),
         "types": _as_list(pick("types", args.types), "types"),
-        "delay": args.delay if args.delay is not None else cfg.get("delay", audit_engine.DEFAULT_DELAY),
-        "retries": (
-            args.retries if args.retries is not None else cfg.get("retries", audit_engine.DEFAULT_RETRIES)
-        ),
+        "delay": delay,
+        "retries": retries,
     }
 
 
@@ -163,10 +162,8 @@ def _run_one(args, controller, multiple):
         return 1
 
     say(f"Logging in to {controller.name}")
-    try:
-        token = get_token(controller)
-    except Exception as e:
-        print(f"Error obtaining token: {e}", file=sys.stderr)
+    token = login(controller, get_token)
+    if token is None:
         return 1
 
     client = audit_engine.AuditClient(
@@ -191,11 +188,10 @@ def _run_one(args, controller, multiple):
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    base = config.location_output_base(args.output or f"site_audit_{ts}", controller, multiple)
+    base = config.output_base(args.output, "site_audit", controller, multiple)
     path = Path(f"{base}.xlsx")
     if not audit_report.write_workbook(result, path):
-        print("Error: openpyxl is required to write the Excel report", file=sys.stderr)
+        print(f"Error: {MISSING_MESSAGE}", file=sys.stderr)
         return 1
     print_summary(result, path)
     return result.exit_status
@@ -221,8 +217,8 @@ def main(argv=None, *, prog=None):
     if args.list_settings:
         audit_cli.print_settings(args._rules)
         return 0
-    if not audit_report.HAS_OPENPYXL:
-        print("Error: openpyxl is required to write the Excel report", file=sys.stderr)
+    if not HAS_OPENPYXL:
+        print(f"Error: {MISSING_MESSAGE}", file=sys.stderr)
         return 1
     return config.run_for_controllers(args, _run_one)
 

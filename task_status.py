@@ -11,14 +11,7 @@ import requests
 import catalyst_endpoints
 import catalyst_shapes
 import config
-
-
-def _auth_headers(token):
-    return {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "X-Auth-Token": token,
-    }
+from auth import auth_headers
 
 
 def _get_task(controller, task_id, headers):
@@ -49,7 +42,7 @@ def get_task_by_id(task_id, token, max_retries=30, poll_interval=1, max_interval
         Exception: If polling fails or task does not complete in time
     """
     controller = config.resolve_controller(controller)
-    headers = _auth_headers(token)
+    headers = auth_headers(token)
 
     for attempt in range(max_retries):
         try:
@@ -89,7 +82,7 @@ def wait_for_task(task_id, token, timeout=120.0, poll_interval=5.0, controller=N
     raw REST instead of the SDK.
     """
     controller = config.resolve_controller(controller)
-    headers = _auth_headers(token)
+    headers = auth_headers(token)
     start = time.monotonic()
 
     while time.monotonic() - start < timeout:
@@ -152,7 +145,7 @@ def download_task_results(file_id, token, controller=None):
         Exception: If download fails
     """
     controller = config.resolve_controller(controller)
-    headers = _auth_headers(token)
+    headers = auth_headers(token)
 
     try:
         response, _variant = catalyst_endpoints.call_variants(
@@ -191,31 +184,3 @@ def download_and_parse_file(file_id, token, controller=None):
     except Exception as e:
         print(f"Error downloading file {file_id}: {e}")
         return None
-
-
-def poll_task_completion(task_id, token, max_retries=30, poll_interval=1, max_interval=30, controller=None):
-    """
-    Poll task and return results if successful (retry-based variant used by tests).
-    """
-    task_obj = get_task_by_id(
-        task_id,
-        token,
-        max_retries=max_retries,
-        poll_interval=poll_interval,
-        max_interval=max_interval,
-        controller=controller,
-    )
-
-    if task_obj.get("isError", False):
-        raise Exception(
-            f"Task {task_id} failed: {task_obj.get('errorMessage', 'Unknown error')}"
-        )
-
-    file_id = extract_file_id(task_obj.get("progress"))
-    if file_id:
-        results = download_task_results(file_id, token, controller=controller)
-        return {"task": task_obj, "results": results}
-
-    progress_str = task_obj.get("progress", "{}")
-    print(f"Could not extract fileId from progress field: {progress_str}")
-    return {"task": task_obj, "results": None}

@@ -3,9 +3,9 @@
 import json
 import threading
 
-import requests
 from openpyxl import load_workbook
 
+import catalyst_endpoints
 import device_power
 from device_power import (
     attach_inventory,
@@ -23,7 +23,6 @@ from device_power import (
     parse_csv,
     power_supplies,
     psu_pid,
-    run_poe_report,
 )
 from power_report import export_xlsx, main
 
@@ -101,7 +100,7 @@ def test_power_supplies_match_name_description_and_pwr_part():
 
 
 def test_get_modules_paginates(monkeypatch):
-    monkeypatch.setattr(device_power, "max_limit", 2)
+    monkeypatch.setattr(catalyst_endpoints, "PAGE_LIMIT", 2)
     pages = {
         1: [_module("PS 1", "Power Supply"), _module("Fan 1", "Fan", part="FAN")],
         3: [_module("Slot A", "FRU", part="PWR-C1-1100WAC", serial="SN2")],
@@ -480,8 +479,9 @@ def test_failed_download_does_not_delete_report(monkeypatch, capsys):
         raise Exception("Failed to download PoE report: HTTP 406 Http Error Code:406")
 
     monkeypatch.setattr(device_power, "download_report_csv", fail_download)
+    monkeypatch.setattr(device_power, "get_all_devices", lambda token, **_kwargs: [])
     try:
-        run_poe_report("tok")
+        collect_report_context("tok")
         raised = False
     except Exception as exc:
         raised = "HTTP 406" in str(exc)
@@ -662,7 +662,7 @@ def test_export_xlsx_stores_number_columns_as_numbers(tmp_path):
 
 def test_main_writes_xlsx(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("power_report.get_token", lambda *args, **kwargs: "tok")
+    monkeypatch.setattr("auth.get_token", lambda *args, **kwargs: "tok")
     csv_text = (
         "Device Name,Management IP,Power Budget,Power Consumed,Power Usage(%)\n"
         "bldg-EN-access.example.com,10.1.1.1,925,120.5,13\n"
@@ -676,7 +676,7 @@ def test_main_writes_xlsx(monkeypatch, tmp_path):
 
     def mock_collect(token, site="Global", timeout=600, name=None, **_kwargs):
         assert site == "Global/Area"
-        return csv_text, "Power Usage(%)", [_switch()], cache
+        return csv_text, {"usage": "Power Usage(%)"}, [_switch()], cache
 
     monkeypatch.setattr("power_report.collect_report_context", mock_collect)
     rc = main(["-o", "site_power", "--site", "Global/Area"])
@@ -711,7 +711,7 @@ def test_main_prefixes_each_controller_and_continues(monkeypatch, tmp_path):
             raise Exception("auth failed")
         return "tok"
 
-    monkeypatch.setattr("power_report.get_token", fake_token)
+    monkeypatch.setattr("auth.get_token", fake_token)
     csv_text = (
         "Device Name,Management IP,Power Budget,Power Consumed,Power Usage(%)\n"
         "bldg-EN-access.example.com,10.1.1.1,925,120.5,13\n"

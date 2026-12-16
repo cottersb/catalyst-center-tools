@@ -25,6 +25,7 @@ import base64
 import os
 import sys
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import catalyst_endpoints
@@ -476,12 +477,22 @@ def add_controller_arguments(parser, *, allow_all=True):
         )
 
 
+def timestamp():
+    """Local time as YYYYMMDD_HHMMSS, for default output names."""
+    return datetime.now().strftime("%Y%m%d_%H%M%S")
+
+
 def location_output_base(base, controller, multiple):
     """Prefix the file name when a run covers more than one location."""
     if not multiple:
         return base
     path = Path(base)
     return str(path.with_name(f"{controller.name}_{path.name}"))
+
+
+def output_base(output, default_prefix, controller, multiple):
+    """The -o name, else <default_prefix>_<timestamp>, prefixed per location when several run."""
+    return location_output_base(output or f"{default_prefix}_{timestamp()}", controller, multiple)
 
 
 def worst_status(current, new):

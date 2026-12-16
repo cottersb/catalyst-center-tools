@@ -6,10 +6,7 @@ documents, with response bodies written from the API descriptions. Nothing here
 was captured from a live controller.
 """
 
-import copy
 import json
-import re
-from urllib.parse import urlparse
 
 import pytest
 import requests
@@ -17,11 +14,11 @@ from openpyxl import load_workbook
 
 import audit_engine
 import audit_rules
+import catalyst_endpoints
 import catalyst_shapes
 import config
 import settings_audit
 import site_audit
-import sites as sites_api
 from audit_engine import (
     ERROR,
     FAIL,
@@ -36,194 +33,19 @@ from audit_engine import (
     select_sites,
 )
 from audit_report import failure_rows, write_workbook
-from config import Controller
+from audit_helpers import (
+    ENDPOINTS,
+    RELEASES,
+    SECRET,
+    SITES,
+    Fleet,
+    Reply,
+    controller_for,
+    settings_for,
+    site_record,
+)
 
-RELEASES = ["2.3.7.9", "2.3.7.11", "3.1.6", "3.2.3"]
-SECRET = "placeholder-secret-value"
-
-ENDPOINTS = {
-    "aaaSettings": "site_aaa_settings",
-    "bannerSettings": "site_banner_settings",
-    "dhcpSettings": "site_dhcp_settings",
-    "dnsSettings": "site_dns_settings",
-    "ntpSettings": "site_ntp_settings",
-    "telemetrySettings": "site_telemetry_settings",
-    "timeZoneSettings": "site_time_zone_settings",
-    "imageDistributionSettings": "site_image_distribution_settings",
-    "deviceCredentials": "site_device_credentials",
-    "locationServerSettings": "site_location_server_settings",
-}
-
-
-def controller_for(release, name="lab"):
-    return Controller(name, f"{name}.example.test", 443, "Basic x", False, api_version=release)
-
-
-class Reply:
-    def __init__(self, body=None, status=200, headers=None):
-        self._body = body
-        self.status_code = status
-        self.text = json.dumps(body) if body is not None else ""
-        self.headers = headers or {}
-
-    def json(self):
-        if self._body is None:
-            raise ValueError("no body")
-        return self._body
-
-    def raise_for_status(self):
-        if not 200 <= self.status_code < 300:
-            raise requests.exceptions.HTTPError(f"Status {self.status_code}")
-
-
-def site_record(site_id, name, hierarchy, kind):
-    return {
-        "id": site_id,
-        "name": name,
-        "siteNameHierarchy": hierarchy,
-        "additionalInfo": [{"nameSpace": "Location", "attributes": {"type": kind}}],
-    }
-
-
-SITES = [
-    site_record("id-global", "Global", "Global", "area"),
-    site_record("id-a", "site_a", "Global/site_a", "area"),
-    site_record("id-b", "site_b", "Global/site_a/site_b", "building"),
-    site_record("id-c", "site_c", "Global/site_c", "building"),
-    site_record("id-f", "floor_1", "Global/site_a/site_b/floor_1", "floor"),
-]
-
-
-def section(body, inherited=None):
-    if inherited:
-        body = dict(body, inheritedSiteId=inherited[0], inheritedSiteName=inherited[1])
-    return body
-
-
-def settings_for(
-    ntp=("ntp1.example.com",),
-    dns=("198.51.100.1",),
-    dhcp=("192.0.2.10",),
-    tz="GMT",
-    banner="Authorized use only",
-    wired=True,
-    wireless=True,
-    inherited=None,
-    cli="cred-1",
-):
-    """Response bodies per operation for one site's effective settings."""
-    def wrap(inner):
-        return {"response": inner}
-
-    return {
-        "site_ntp_settings": wrap({"ntp": section({"servers": list(ntp)}, inherited)}),
-        "site_dns_settings": wrap({
-            "dns": section({"domainName": "example.com", "dnsServers": list(dns)}, inherited)
-        }),
-        "site_dhcp_settings": wrap({"dhcp": section({"servers": list(dhcp)}, inherited)}),
-        "site_time_zone_settings": wrap({"timeZone": section({"identifier": tz}, inherited)}),
-        "site_banner_settings": wrap({
-            "banner": section({"type": "Custom", "message": banner}, inherited)
-        }),
-        "site_aaa_settings": wrap({
-            "aaaNetwork": section({
-                "serverType": "AAA",
-                "protocol": "RADIUS",
-                "primaryServerIp": "192.0.2.20",
-                "sharedSecret": SECRET,
-            }, inherited),
-            "aaaClient": section({
-                "serverType": "AAA",
-                "protocol": "RADIUS",
-                "primaryServerIp": "192.0.2.21",
-                "sharedSecret": SECRET,
-            }, inherited),
-        }),
-        "site_telemetry_settings": wrap({
-            "wiredDataCollection": section({"enableWiredDataCollection": wired}, inherited),
-            "wirelessTelemetry": section({"enableWirelessTelemetry": wireless}, inherited),
-            "snmpTraps": section({"useBuiltinTrapServer": True}, inherited),
-            "syslogs": section({"useBuiltinSyslogServer": True}, inherited),
-            "applicationVisibility": {
-                "collector": {"collectorType": "Builtin"},
-                "enableOnWiredAccessDevices": False,
-            },
-        }),
-        "site_image_distribution_settings": wrap({
-            "imageDistribution": section({"servers": ["192.0.2.30"]}, inherited)
-        }),
-        "site_device_credentials": wrap({
-            "cliCredentialsId": section({"credentialsId": cli}, inherited),
-            "snmpv3CredentialsId": section({"credentialsId": "cred-snmp"}, inherited),
-        }),
-        "site_location_server_settings": wrap({"locationServer": {"enabled": True}}),
-    }
-
-
-class Fleet:
-    """
-    A simulated controller: the site list plus per-site settings endpoints.
-
-    served(release) decides which settings paths exist; the rest answer 404.
-    """
-
-    def __init__(self, monkeypatch, release, sites=None):
-        self.release = release
-        self.sites = copy.deepcopy(sites or SITES)
-        self.settings = {}
-        self.overrides = {}
-        self.calls = []
-        self.logins = 0
-        monkeypatch.setattr(requests, "get", self.get)
-
-    def set_settings(self, site_id, **kwargs):
-        self.settings[site_id] = settings_for(**kwargs)
-
-    def served(self, operation):
-        if operation == "site_location_server_settings":
-            return self.release == "3.2.3"
-        return True
-
-    def get(self, url, headers=None, params=None, verify=True, timeout=None):
-        path = urlparse(url).path
-        self.calls.append((path, dict(params or {}), dict(headers or {})))
-        if path == "/dna/intent/api/v1/site":
-            offset = int((params or {}).get("offset", 1))
-            limit = int((params or {}).get("limit", 500))
-            page = self.sites[offset - 1: offset - 1 + limit]
-            return Reply({"response": page})
-        match = re.fullmatch(r"/dna/intent/api/v1/sites/([^/]+)/(\w+)", path)
-        if not match:
-            return Reply({"message": "not found"}, 404)
-        site_id, endpoint = match.groups()
-        operation = ENDPOINTS.get(endpoint)
-        if operation is None or not self.served(operation):
-            return Reply({"message": "not found"}, 404)
-        override = self.overrides.get((site_id, operation))
-        if override is not None:
-            if isinstance(override, Exception):
-                raise override
-            if callable(override):
-                return override()
-            return override
-        body = self.settings.get(site_id, {}).get(operation)
-        if body is None:
-            return Reply({"response": {}})
-        return Reply(body)
-
-    def settings_calls(self, site_id=None):
-        return [
-            c for c in self.calls
-            if "/sites/" in c[0] and (site_id is None or f"/sites/{site_id}/" in c[0])
-        ]
-
-
-@pytest.fixture(autouse=True)
-def no_sleep(monkeypatch):
-    sleeps = []
-    monkeypatch.setattr(audit_engine.time, "sleep", lambda s: sleeps.append(s))
-    return sleeps
-
+pytestmark = pytest.mark.usefixtures("no_sleep")
 
 @pytest.fixture
 def make_fleet(monkeypatch):
@@ -457,7 +279,7 @@ def test_login_is_refreshed_once_on_401(make_fleet):
 
 def test_site_list_pagination(monkeypatch, make_fleet):
     fleet, controller = standard_fleet(make_fleet, "3.1.6")
-    monkeypatch.setattr(sites_api, "max_limit", 2)
+    monkeypatch.setattr(catalyst_endpoints, "PAGE_LIMIT", 2)
     result = audit(controller)
     offsets = [c[1]["offset"] for c in fleet.calls if c[0] == "/dna/intent/api/v1/site"]
     assert offsets == [1, 3, 5]
@@ -833,3 +655,39 @@ def test_entry_point_is_declared():
     assert 'cct-settings-audit = "settings_audit:main"' in text
     for module in ("audit_compare", "audit_engine", "audit_report", "audit_rules", "settings_audit", "site_audit"):
         assert f'"{module}"' in text
+
+
+def test_open_client_records_a_failed_login_on_the_entry():
+    class Entry:
+        note = ""
+        release = ""
+
+    def refuse(controller):
+        raise Exception("Failed to obtain token: refused")
+
+    entry = Entry()
+    lines = []
+    client, version = audit_engine.open_client(
+        controller_for("3.1.6"), entry, login=refuse, delay=0, retries=0, timeout=5, log=lines.append,
+    )
+    assert client is None and version is None
+    assert entry.note == "login failed: Failed to obtain token: refused"
+    assert entry.release == ""
+    assert lines[-1] == f"  lab: {entry.note}"
+
+
+def test_open_client_sets_the_release_and_wires_the_refresh():
+    class Entry:
+        note = ""
+        release = ""
+
+    tokens = iter(["first", "second"])
+    entry = Entry()
+    client, version = audit_engine.open_client(
+        controller_for("3.1.6"), entry, login=lambda c: next(tokens),
+        delay=0, retries=1, timeout=5, log=lambda *_: None,
+    )
+    assert entry.release == "3.1.6 (override)"
+    assert version.text == "3.1.6"
+    assert client.token == "first"
+    assert client.refresh() == "second"

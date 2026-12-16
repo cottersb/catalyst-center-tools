@@ -96,7 +96,6 @@ def test_find_gaps_cdp_without_isis():
 def test_ap_neighbor_ignored():
     markers = ("-EN-", "-IN-", "-CP-", "-BN-")
     scoped_norms = {"LOCAL-EN-01"}
-    cdp = parse_cdp_neighbors_detail(CDP_DETAIL)
     # Only AP would be ignored; EN and BN are in scope by marker on peer name
     assert peer_in_scope("ap-3800.example.com", markers, scoped_norms) is False
     assert peer_in_scope("sw-en-01.example.com", markers, scoped_norms) is True
@@ -142,3 +141,43 @@ def test_analyze_records_end_to_end():
     assert gaps[0]["local_hostname"] == "LOCAL-EN-01"
     assert gaps[0]["cdp_neighbor"] == "SW-BN-02"
     assert not issues
+
+
+def test_command_failure_issue_and_hostname_fallbacks():
+    from check_cdp_isis import command_failure_issue, record_hostname
+
+    record = {"deviceUuid": "u1", "commandResponses": {"FAILURE": {"show isis neighbors": "x"}}}
+    assert command_failure_issue("sw1", record) == {
+        "hostname": "sw1",
+        "issue": "command FAILURE: ['show isis neighbors']",
+    }
+    assert command_failure_issue("sw1", {"commandResponses": {"SUCCESS": {}}}) is None
+    assert record_hostname(record, {"u1": {"hostname": "core-1"}}) == "core-1"
+    assert record_hostname(record, {}) == "u1"
+    assert record_hostname({}, {}) == "unknown"
+
+
+def test_write_issues_csv_writes_only_when_there_are_issues(tmp_path, capsys):
+    from check_cdp_isis import write_issues_csv
+
+    base = str(tmp_path / "out")
+    assert write_issues_csv(base, []) is None
+    assert not (tmp_path / "out_issues.csv").exists()
+    path = write_issues_csv(base, [{"hostname": "sw1", "issue": "missing output"}])
+    assert path == f"{base}_issues.csv"
+    assert (tmp_path / "out_issues.csv").read_text().splitlines() == ["hostname,issue", "sw1,missing output"]
+    assert "Wrote 1 parse/command issue(s)" in capsys.readouterr().out
+
+
+def test_command_runner_options_are_identical_across_the_runner_tools():
+    import check_cdp_isis
+    import check_redundancy
+    import run_commands
+
+    defaults = []
+    for build in (run_commands.build_parser, check_cdp_isis.build_parser, check_redundancy.build_parser):
+        args = build().parse_args([])
+        defaults.append(
+            (args.batch_size, args.timeout, args.no_retry, args.resync_wait, args.max_retries)
+        )
+    assert defaults == [(20, 180.0, False, 15.0, 1)] * 3
