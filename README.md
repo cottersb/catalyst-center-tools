@@ -8,18 +8,18 @@ Runtime dependencies are `requests` and `openpyxl`, plus the standard library. U
 
 ## Tools
 
-| Command | Script | Purpose |
+| Script | Optional command (after `pip install -e .`) | Purpose |
 |---------|--------|---------|
-| `cct-menu` | `menu.py` | Numbered prompt to run a tool, view its options, or set them and run |
-| `cct-run-commands` | `run_commands.py` | Run read-only CLI commands on devices through the command runner; optional resync + retry; export Excel/CSV |
-| `cct-check-cdp-isis` | `check_cdp_isis.py` | Flag CDP adjacencies between in-scope devices that lack a matching ISIS neighbor |
-| `cct-check-redundancy` | `check_redundancy.py` | Role-aware uplink redundancy audit from CDP |
-| `cct-power-report` | `power_report.py` | PoE report with switch model and PSU columns, written to Excel |
-| `cct-update-buildings` | `update_buildings.py` | Export or mass-update building address / GPS from CSV (dry-run by default) |
-| `cct-settings-audit` | `settings_audit.py` | Compare the Global-level settings of separate controllers with a baseline controller (settings must be set, or match for fixed values); optional `--templates` adds a CLI template audit; Excel report |
-| `cct-site-audit` | `site_audit.py` | The same checks across the sites of one controller against a baseline site; Excel report |
-| `cct-get-token` | `get_token.py` | Check that authentication works |
-| | `mock_test.py` | Local dry run of the command-runner pipeline with mocked HTTP |
+| `menu.py` | `cct-menu` | Numbered prompt to run a tool, view its options, or set them and run |
+| `run_commands.py` | `cct-run-commands` | Run read-only CLI commands on devices through the command runner; optional resync + retry; export Excel/CSV |
+| `check_cdp_isis.py` | `cct-check-cdp-isis` | Flag CDP adjacencies between in-scope devices that lack a matching ISIS neighbor |
+| `check_redundancy.py` | `cct-check-redundancy` | Role-aware uplink redundancy audit from CDP |
+| `power_report.py` | `cct-power-report` | PoE report with switch model and PSU columns, written to Excel |
+| `update_buildings.py` | `cct-update-buildings` | Export or mass-update building address / GPS from CSV (dry-run by default) |
+| `settings_audit.py` | `cct-settings-audit` | Compare the Global-level settings of separate controllers with a baseline controller (settings must be set, or match for fixed values); optional `--templates` adds a CLI template audit; Excel report |
+| `site_audit.py` | `cct-site-audit` | The same checks across the sites of one controller against a baseline site; Excel report |
+| `get_token.py` | `cct-get-token` | Check that authentication works |
+| `mock_test.py` | | Local dry run of the command-runner pipeline with mocked HTTP |
 
 Supporting modules: `audit_rules.py`, `audit_engine.py`, `audit_compare.py`, `audit_report.py`, `audit_cli.py`, `audit_console.py`, `audit_template_rules.py`, `audit_template_content.py`, `audit_template_engine.py`, `audit_template_report.py` (libraries of the audits; run `cct-settings-audit` or `cct-site-audit`, not these files), `auth.py`, `config.py`, `devices.py`, `device_power.py`, `task_status.py`, `sites.py`, the output helpers `excel_util.py` and `csv_util.py`, and the version layer `catalyst_versions.py`, `catalyst_endpoints.py`, `catalyst_shapes.py`.
 
@@ -27,25 +27,38 @@ Supporting modules: `audit_rules.py`, `audit_engine.py`, `audit_compare.py`, `au
 
 ## Install
 
-Requires Python 3.10+.
+Nothing needs installing beyond the two Python packages. Copy or extract the folder, make sure Python 3.8 or newer has `requests` and `openpyxl` (and their own dependencies), and run the scripts from that folder:
 
 ```bash
-git clone <repo-url>
-cd catalyst-center-tools
-
-python3 -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -e .                   # or: pip install -r requirements.txt
+python menu.py
+python settings_audit.py --help
+python site_audit.py --help
 ```
 
-`pip install -e .` also installs the `cct-*` commands. Every script can still be run directly, for example `python power_report.py`.
+Tested on Python 3.8, 3.9 and 3.14. There is no build step, no package data and no dependency on the `cct-*` commands; every module sits next to the scripts and is found because the script's folder is on the import path. The release archive built by `scripts/build_tarball.sh` contains everything the scripts import.
+
+If you can install packages, a virtual environment is the easy way to get the two dependencies:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+Optional: `pip install -e .` additionally installs the `cct-*` commands listed in the table above, so the tools can be run from any directory. Everything in this README works the same with `python <script>.py`; where the text names a `cct-*` command it means the script in the same table row.
 
 ## Configure
 
-Copy the template and fill in your own values. Use placeholders only in anything you share.
+There are two places to configure controllers:
+
+- **`.env`** - one controller, set by plain `CATALYST_*` variables. Used when there is no `controllers.env`.
+- **`controllers.env`** - one block per controller, separated by blank lines (see [Several controllers](#several-controllers)). When this file exists it is the full list and the connection settings in `.env` are not used.
+
+Copy the templates and fill in your own values. Use placeholders only in anything you share.
 
 ```bash
-cp .env.example .env
+cp .env.example .env                       # one controller
+cp controllers.env.example controllers.env   # several controllers
 ```
 
 ```dotenv
@@ -56,22 +69,30 @@ CATALYST_PASSWORD=your-password
 CATALYST_VERIFY_SSL=true
 ```
 
-| Variable | Description |
-|----------|-------------|
-| `CATALYST_IP` | Controller hostname or IP |
-| `CATALYST_PORT` | Port (default `443`) |
-| `CATALYST_AUTH_HEADER` | Full `Authorization` value, e.g. `Basic <base64>`. Used as-is when set |
-| `CATALYST_USERNAME` / `CATALYST_PASSWORD` | Used to build a Basic header when `CATALYST_AUTH_HEADER` is not set |
-| `CATALYST_API_VERSION` | Release to assume, e.g. `3.1.6`. Empty or `auto` (default) reads it from the controller after login |
-| `CATALYST_VERIFY_SSL` | `true` / `false` (default `false`) |
-| `CATALYST_SUPPRESS_INSECURE_SSL_WARNING` | `true` / `false` (default `true`); hides urllib3 warnings when verification is off |
-| `CATALYST_CONTROLLERS_FILE` | Optional path to a controllers file (see below) |
+### Variable reference
 
-Notes:
+Every variable the code reads. "Where" says which file it can go in: `.env` (or the process environment), a `controllers.env` block, or both. Values in the examples are placeholders.
 
-- `.env` and `controllers.env` are read from the current directory (or next to the source files in a checkout). Both are gitignored. Never commit real credentials.
-- A key in `.env` overrides the same variable in the process environment. Variables the file does not set still come from the environment, so CI can inject them.
-- To build the header yourself: `echo -n 'username:password' | base64`, then `CATALYST_AUTH_HEADER="Basic <output>"`.
+| Variable | Where | Required | Default | Example | Used by | Notes |
+|----------|-------|----------|---------|---------|---------|-------|
+| `NAME` | `controllers.env` | Required when the file has more than one block; optional with one | The block's `CATALYST_IP` | `ABCD` | Every tool (`--controller NAME`, output-file prefix); the template audit | The label for the controller. For the CLI template audit (`settings_audit.py --templates`) it is also the controller's 4-letter site code. Must be unique and cannot contain `/` or `\`. Not read from `.env`: a controller from `.env` is named after its `CATALYST_IP` |
+| `CATALYST_IP` | both | Required | none | `catalyst.example.com` | Every tool | Controller hostname or IP address, without `https://` |
+| `CATALYST_PORT` | both | Optional | `443` | `443` | Every tool | HTTPS port. Blank means the default; a value that is not a whole number is an error |
+| `CATALYST_AUTH_HEADER` | both | Required unless `CATALYST_USERNAME` and `CATALYST_PASSWORD` are set | none | `Basic <base64-username:password>` | Every tool | Full `Authorization` value, used as-is. Wins over username and password when both are set. Build it with `echo -n 'username:password' \| base64` |
+| `CATALYST_USERNAME` | both | Required with `CATALYST_PASSWORD` when no auth header is set | none | `your-username` | Every tool | Used to build a Basic header. Setting only one of username and password is an error that names the missing one (never the value) |
+| `CATALYST_PASSWORD` | both | Required with `CATALYST_USERNAME` when no auth header is set | none | `your-password` | Every tool | See `CATALYST_USERNAME`. Keep it out of anything you share |
+| `CATALYST_VERIFY_SSL` | both | Optional | `false` | `true` | Every tool | `true`, `1` or `yes` (any case) verifies the certificate; anything else, or blank, does not. Per block in `controllers.env` |
+| `CATALYST_API_VERSION` | both | Optional | `auto` | `3.1.6` | Every tool | The release to assume. Blank or `auto` reads it from the controller after login. Otherwise a full release number such as `2.3.7.9`, `2.3.7.11`, `3.1.6` or `3.2.3` (a leading `v` is accepted); anything else is an error. Pin it when the release lookup is blocked. Per block, so controllers on different releases can run in one command |
+| `TEMPLATE_PROJECT` | both | Optional | none | `Example Project` | `settings_audit.py --templates` / `--templates-only`; the menu's Controller audit | The Template Programmer project the template audit reads for that controller. `--project` and the audit config file override it. A controller with no project from any of the three stops the template audit before any request. Ignored by every other tool |
+| `CATALYST_CONTROLLERS_FILE` | `.env` or environment only | Optional | `./controllers.env`, else `controllers.env` next to the source files | `/path/to/controllers.env` | Every tool | Path to the controllers file. Only used when it names an existing file; otherwise the `.env` controller is used. Not read from inside `controllers.env` |
+| `CATALYST_SUPPRESS_INSECURE_SSL_WARNING` | `.env` or environment only | Optional | `true` | `false` | Every tool | When certificate verification is off, hides the urllib3 "Unverified HTTPS request" warning on every call. Process-wide; set `false` to see the warnings again. Not read from `controllers.env` |
+
+Precedence and file handling:
+
+- `.env` and `controllers.env` are read from the current directory, or next to the source files in a checkout. Both are gitignored. Never commit real credentials.
+- A key in `.env` replaces the same variable in the process environment. Variables the file does not set still come from the environment, so CI can inject them.
+- When `controllers.env` exists, each block is complete on its own: connection variables are taken from the block only, never merged from `.env` or the environment. Keys the code does not know are ignored.
+- Lines can be `KEY=value` or `export KEY=value`; `#` starts a comment line; matching single or double quotes around a value are removed. There is no variable expansion and no multi-line value.
 
 ### Supported versions
 
@@ -83,7 +104,7 @@ Compatibility matrix, what was verified, and how to add a release or endpoint: [
 
 ### Several controllers
 
-Copy `controllers.env.example` to `controllers.env`. A blank line separates blocks. Each block has `NAME`, `CATALYST_IP`, and either `CATALYST_AUTH_HEADER` or `CATALYST_USERNAME` plus `CATALYST_PASSWORD`. `NAME` is the label for `--controller`; for the CLI template audit it is also the controller's 4-letter site code (for example `ABCD`). The optional `TEMPLATE_PROJECT` names the Template Programmer project that audit reads. When this file exists it is the full list; the host in `.env` is not also used.
+Copy `controllers.env.example` to `controllers.env`. A blank line separates blocks. Each block has `NAME`, `CATALYST_IP`, and either `CATALYST_AUTH_HEADER` or `CATALYST_USERNAME` plus `CATALYST_PASSWORD`; `CATALYST_PORT`, `CATALYST_VERIFY_SSL`, `CATALYST_API_VERSION` and `TEMPLATE_PROJECT` are optional (see the [variable reference](#variable-reference)). `NAME` is the label for `--controller`; for the CLI template audit it is also the controller's 4-letter site code (for example `ABCD`). When this file exists it is the full list; the host in `.env` is not also used.
 
 With one block, commands run as usual. With more than one, pass `--controller NAME` (repeatable) or `--all`; otherwise the tool exits before login and lists the names. When more than one location runs, output files are prefixed with the block's `NAME`. Each block may set its own `CATALYST_API_VERSION`, so locations on different releases can run in one command. A failed login is reported for that location and the rest still run. `update_buildings.py` takes a single `--controller NAME` and has no `--all`.
 
@@ -98,7 +119,7 @@ python update_buildings.py export --controller site_a
 ### Menu
 
 ```bash
-python menu.py        # or: cct-menu
+python menu.py        # or, if pip-installed: cct-menu
 ```
 
 Pick a tool by number, then **Run** (defaults), **View options**, or **Advanced**. Press Enter to keep the bracketed default. Advanced prints the equivalent command and asks `Run this?` before starting.
@@ -146,13 +167,11 @@ Read-only. There are two commands, each with its own script; they share the chec
 The site options (`--per-site`, `--baseline`, `--site`, `--type`) no longer exist on `cct-settings-audit`; passing one prints a message pointing at `cct-site-audit`.
 
 ```bash
-cct-settings-audit --baseline-controller controller_a --all
-cct-settings-audit --baseline-controller controller_a --controller controller_b -o controller_audit
-cct-settings-audit --baseline-controller ABCD --all --templates --project "Example Project"
-cct-site-audit --baseline "Global/site_a" --type building -o site_audit
-cct-settings-audit --list-settings        # the checks and how each is classified
-# from a checkout: python settings_audit.py --baseline-controller controller_a --all
-#                  python site_audit.py --baseline "Global/site_a"
+python settings_audit.py --baseline-controller controller_a --all
+python settings_audit.py --baseline-controller controller_a --controller controller_b -o controller_audit
+python settings_audit.py --baseline-controller ABCD --all --templates --project "Example Project"
+python site_audit.py --baseline "Global/site_a" --type building -o site_audit
+python settings_audit.py --list-settings        # the checks and how each is classified
 ```
 
 The console shows progress as it runs (per controller or site, endpoint and setting), then a summary and `Report: <path>`. With no or missing arguments it prints usage and what is missing.
@@ -195,14 +214,14 @@ Compares separate Catalyst Center deployments. Only each deployment's **Global**
 - **Failures.** A controller that cannot be reached or logged in to, has no Global site, or fails on one endpoint produces `ERROR` cells; the others are still compared. If the baseline controller cannot be read, presence checks still run and match checks are `ERROR`. In the console a controller-wide failure is one line.
 - **Output.** `controller_audit_TIMESTAMP.xlsx` (or `-o NAME`): `Summary` (baseline, counts, each controller's release and notes), `Matrix` (one row per setting, one column per controller, baseline first), `Values`, `Failures` (Setting, Controller, Status, Release, Rule, Reason, Found, Expected) and `Rules`.
 
-#### CLI templates (`cct-settings-audit --templates`)
+#### CLI templates (`python settings_audit.py --templates`)
 
 An opt-in expansion of the controller audit, off by default. `--templates` runs the template checks in the same run, after the settings checks, and adds them to the same workbook. `--templates-only` skips the settings checks. Read-only (GET only).
 
 ```bash
-cct-settings-audit --baseline-controller ABCD --all --templates --project "Example Project"
-cct-settings-audit --baseline-controller ABCD --all --templates-only
-cct-settings-audit --list-naming-rules
+python settings_audit.py --baseline-controller ABCD --all --templates --project "Example Project"
+python settings_audit.py --baseline-controller ABCD --all --templates-only
+python settings_audit.py --list-naming-rules
 ```
 
 - **Site code.** Each controller's `NAME` is its 4-letter site code. There is no separate site-code setting. It is matched case-insensitively and counts as part of a name only between separators (`-`, `_`, `.`, space) or at either end, so `ABCD-Access` and `Access_abcd` contain `ABCD` while `ABCDE-Access` does not. A `NAME` that is not four letters is used as-is, with a note.

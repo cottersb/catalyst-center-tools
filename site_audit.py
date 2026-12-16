@@ -53,7 +53,7 @@ def build_parser(prog=None):
         prog=prog,
         description=(
             "Compare the sites of one Catalyst Center with a baseline site and write an "
-            "Excel report. Read-only. To compare separate controllers use cct-settings-audit."
+            "Excel report. Read-only. To compare separate controllers use settings_audit.py (cct-settings-audit)."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
@@ -62,8 +62,8 @@ def build_parser(prog=None):
             "  %(prog)s --baseline \"Global/Area/site_a\" --site \"Global/Area/*\" -o site_audit\n"
             "  %(prog)s --list-settings\n"
             "\n"
-            "Run this script (cct-site-audit / site_audit.py). The audit_*.py files are\n"
-            "libraries. Comparing controllers is a different command: cct-settings-audit."
+            "Run this script (site_audit.py, or cct-site-audit when installed). The audit_*.py files are\n"
+            "libraries. Comparing controllers is a different command: settings_audit.py (cct-settings-audit)."
         ),
     )
     site = parser.add_argument_group("sites")
@@ -207,8 +207,8 @@ def main(argv=None, *, prog=None):
     if args.baseline_controller:
         return audit_console.fail(
             parser,
-            "--baseline-controller belongs to the controller audit. Run cct-settings-audit "
-            "(settings_audit.py) to compare controllers; this command audits the sites of one.",
+            "--baseline-controller belongs to the controller audit. Run settings_audit.py "
+            "(cct-settings-audit) to compare controllers; this command audits the sites of one.",
         )
     try:
         audit_cli.load_rules(args)

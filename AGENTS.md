@@ -5,6 +5,8 @@ Maintain opsec; do not document environment or organizational details.
 ## Conventions
 
 - Python CLI utilities for the Cisco Catalyst Center Intent API. Runtime deps: `requests`, `openpyxl`. Prefer the standard library otherwise; do not add `python-dotenv` (config uses a small stdlib `.env` loader in `config.py`).
+- The tools are copied to machines where nothing can be installed and run as plain `python <script>.py` from the folder. Keep to Python 3.8 syntax and stdlib, add no third-party package beyond `requests` and `openpyxl`, and never rely on pip metadata, package data or the `cct-*` entry points. New modules go in `pyproject.toml` `py-modules`; `tests/test_plain_python_layout.py` checks this.
+- Any new variable read from `.env`, `controllers.env` or the environment goes in the README "Variable reference" table and in `.env.example` / `controllers.env.example`; `tests/test_config_docs.py` fails otherwise.
 - Never hardcode hosts, credentials or tokens. Never commit `.env`, `controllers.env` or generated output. Examples use placeholders only.
 - Keep modules small; match existing style. Use `X-Auth-Token` for API calls after the token fetch.
 - Catalyst Center pagination: offset is 1-based, page size capped at 500. Command-runner batch size is 20.
