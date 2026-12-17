@@ -37,6 +37,7 @@ py-modules = [
     "audit_report",
     "audit_template_content",
     "audit_template_engine",
+    "audit_template_mask",
     "audit_template_report",
     "audit_template_rules",
     "audit_rules",

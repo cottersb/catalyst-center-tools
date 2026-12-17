@@ -112,8 +112,8 @@ Body fields the default rules read (dotted paths under `response`):
 `syslogs.useBuiltinSyslogServer`, `applicationVisibility.collector.collectorType`
 and `applicationVisibility.enableOnWiredAccessDevices`. Inheritance is read
 from `inheritedSiteId` / `inheritedSiteName` on the same section. Any field
-whose name contains secret, password, passphrase, community or token is dropped
-before the value is stored or compared.
+whose name contains secret, password, passphrase, community or token is never
+stored or compared by value: a set one is recorded as `<secret configured>` and an empty one is left out.
 
 The controller audit (`cct-settings-audit`) reads the same endpoints for
 the Global site of each controller (found by its fixed name, `Global`, from the

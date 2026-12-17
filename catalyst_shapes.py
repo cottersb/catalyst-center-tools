@@ -105,7 +105,9 @@ def building_v2_body(payload, parent_id):
 # Keys that describe where a setting came from, not the setting itself.
 INHERITANCE_KEYS = ("inheritedSiteId", "inheritedSiteName")
 
-# Never copied into a report, whatever the endpoint returns.
+# The value of a field whose name contains one of these words is never copied into
+# a report, whatever the endpoint returns: a configured one is shown as SECRET_PRESENT.
+SECRET_PRESENT = "<secret configured>"
 _SECRET_HINTS = ("secret", "password", "passphrase", "community", "token", "privatekey")
 
 
@@ -139,18 +141,25 @@ def _is_secret_key(key):
 
 def clean_value(value, pick=None):
     """
-    Setting value without inheritance markers, secrets, or empty members.
+    Setting value without inheritance markers or empty members.
+
+    The value of a secret-looking field (AAA shared secret, SNMP community or
+    password, ...) is replaced by SECRET_PRESENT when it is set and left out when
+    it is empty, so two settings differ when a secret is set on one side only,
+    never because the secret values differ.
 
     pick limits a dict to the named keys. Lists keep their order.
     """
     if isinstance(value, dict):
         out = {}
         for key, member in value.items():
-            if key in INHERITANCE_KEYS or _is_secret_key(key):
+            if key in INHERITANCE_KEYS:
                 continue
             if pick is not None and key not in pick:
                 continue
             member = clean_value(member)
+            if _is_secret_key(key) and not is_empty(member):
+                member = SECRET_PRESENT
             if not is_empty(member):
                 out[key] = member
         return out

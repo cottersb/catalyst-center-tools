@@ -445,13 +445,15 @@ def test_judge_na_and_error_pass_through():
     assert judge(r, Extracted("error", reason="y"), None, False, SITES[1]).reason == "y"
 
 
-def test_setting_value_ignores_secrets_and_inheritance_markers():
+def test_setting_value_hides_secret_values_and_inheritance_markers():
     body = {"response": {"aaaNetwork": {
         "serverType": "AAA", "sharedSecret": SECRET, "inheritedSiteId": "p",
         "primaryServerIp": "192.0.2.1",
     }}}
     found, section = catalyst_shapes.setting_value(body, ["aaaNetwork"])
-    assert found == {"serverType": "AAA", "primaryServerIp": "192.0.2.1"}
+    assert found == {
+        "serverType": "AAA", "sharedSecret": catalyst_shapes.SECRET_PRESENT, "primaryServerIp": "192.0.2.1",
+    }
     assert SECRET not in json.dumps(found)
     assert catalyst_shapes.inherited_from(section, "child") == ("p", "")
     assert catalyst_shapes.inherited_from(section, "p") is None
