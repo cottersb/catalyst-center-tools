@@ -9,9 +9,11 @@ that module's main().
 import importlib
 import shlex
 import sys
+import time
 from pathlib import Path
 
 import audit_engine
+import cleanup_reports
 import config
 
 
@@ -419,13 +421,28 @@ def run_buildings(ui):
     return args
 
 
+def maybe_clear_clean_reports_always(ui):
+    """Offer to drop CLEAN_REPORTS_ALWAYS from .env (Clean old reports path)."""
+    if not config.clean_reports_always():
+        return
+    if not ui.confirm("Clear always-clean-at-menu-start preference?"):
+        return
+    try:
+        config.set_clean_reports_always(False)
+    except config.ControllerConfigError as exc:
+        ui.say(f"Error: {exc}")
+        return
+    ui.say("Cleared CLEAN_REPORTS_ALWAYS. The menu will ask again next time.")
+
+
 def run_cleanup_reports(ui):
     """Dry-run with the script defaults; no controller needed."""
-    del ui
+    maybe_clear_clean_reports_always(ui)
     return []
 
 
 def form_cleanup_reports(ui):
+    maybe_clear_clean_reports_always(ui)
     days = ui.number("Keep reports newer than (days)", 30, kind=int, low=0)
     directory = ui.optional("Directory", ".")
     args = []
@@ -442,6 +459,84 @@ def form_cleanup_reports(ui):
             raise Cancelled()
         args.append("--apply")
     return args
+
+
+def _show_clean_reports_plan(ui, to_delete, kept, *, now):
+    ui.say("")
+    ui.say(
+        f"Old local reports: {len(to_delete)} would be removed, "
+        f"{len(kept)} kept (retention {cleanup_reports.DEFAULT_DAYS} day(s))."
+    )
+    ui.say("Would remove:")
+    for path in to_delete:
+        age = cleanup_reports.format_age_days(path, now)
+        family = cleanup_reports.report_family(path)
+        ui.say(f"  {path.name}  (family {family}, {age:.1f} days old)")
+    ui.say("Would keep:")
+    for path in kept:
+        age = cleanup_reports.format_age_days(path, now)
+        family = cleanup_reports.report_family(path)
+        ui.say(f"  {path.name}  (family {family}, {age:.1f} days old)")
+
+
+def _apply_clean_reports(ui, to_delete):
+    deleted, errors = cleanup_reports.delete_files(to_delete)
+    for message in errors:
+        ui.say(message)
+    if errors:
+        ui.say(f"Deleted {deleted} file(s); {len(errors)} failed.")
+        return
+    ui.say(f"Deleted {deleted} file(s).")
+
+
+def maybe_auto_clean_reports(ui, *, directory="."):
+    """
+    At menu start: list old reports and prompt y/n/a (default N).
+
+    a writes CLEAN_REPORTS_ALWAYS=1 into .env. When that pref is already set,
+    clean without asking. Skips the prompt when nothing is eligible.
+    """
+    # Prefs live in .env even when controllers.env supplies credentials.
+    always = config.clean_reports_always(reload=True)
+    try:
+        files = cleanup_reports.list_report_files(directory)
+    except FileNotFoundError:
+        return
+
+    now = time.time()
+    to_delete, kept = cleanup_reports.plan_deletions(
+        files, days=cleanup_reports.DEFAULT_DAYS, now=now
+    )
+    if not to_delete:
+        return
+
+    _show_clean_reports_plan(ui, to_delete, kept, now=now)
+
+    if always:
+        ui.say("CLEAN_REPORTS_ALWAYS is set; cleaning now.")
+        _apply_clean_reports(ui, to_delete)
+        return
+
+    while True:
+        raw = ui.ask("Clean old reports now? [y/N/a] (a = always): ")
+        answer = raw.lower()
+        if answer == "q":
+            raise QuitMenu()
+        if answer in ("", "n", "no"):
+            return
+        if answer in ("y", "yes"):
+            _apply_clean_reports(ui, to_delete)
+            return
+        if answer in ("a", "always"):
+            try:
+                config.set_clean_reports_always(True)
+            except config.ControllerConfigError as exc:
+                ui.say(f"Error: {exc}")
+                return
+            ui.say("Saved CLEAN_REPORTS_ALWAYS=1 in .env.")
+            _apply_clean_reports(ui, to_delete)
+            return
+        ui.say("Enter y, n, a, or q to quit.")
 
 
 def form_buildings(ui):
@@ -837,6 +932,7 @@ TOOLS = (
             "List or delete locally generated Excel/CSV report files older than a retention window.",
             "Applies to timestamped reports from every tool (inventory, checks, power, audits), not only the controller audit.",
             "Files are grouped by family (basename with the timestamp removed; location / site-code prefixes stay). At least one copy of each family is kept.",
+            "The menu also offers this cleanup at start (y/n/a; a saves CLEAN_REPORTS_ALWAYS=1 in .env). Use this entry for a manual run with parameters, or to clear always-clean.",
             "Run is a dry run (lists what would be removed). Advanced can set the retention days, directory and --apply.",
             "days — delete files older than this many days (default: 30).",
             "directory — folder to scan (default: current working directory).",
@@ -910,11 +1006,13 @@ def interact(ui, runner):
         tool_session(ui, TOOLS[index], runner)
 
 
-def run_menu(input_fn=None, output_fn=None, runner=None):
+def run_menu(input_fn=None, output_fn=None, runner=None, *, auto_clean=True):
     """Prompt until the operator quits. Returns 0."""
     ui = Prompter(input_fn=input_fn, output_fn=output_fn)
     run = runner or default_runner
     try:
+        if auto_clean:
+            maybe_auto_clean_reports(ui)
         return interact(ui, run)
     except QuitMenu:
         return 0

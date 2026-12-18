@@ -114,6 +114,24 @@ def format_age_days(path, now):
     return age / 86400.0
 
 
+def delete_files(paths):
+    """
+    Unlink each path. Returns (deleted_count, error_messages).
+
+    Continues after individual failures so a locked file does not skip the rest.
+    """
+    deleted = 0
+    errors = []
+    for path in paths:
+        path = Path(path)
+        try:
+            path.unlink()
+            deleted += 1
+        except OSError as exc:
+            errors.append(f"Error deleting {path.name}: {exc}")
+    return deleted, errors
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         description=(
@@ -178,17 +196,13 @@ def main(argv=None):
         print("Dry run only. Pass --apply to delete.")
         return 0
 
-    errors = 0
-    for path in to_delete:
-        try:
-            path.unlink()
-        except OSError as exc:
-            print(f"Error deleting {path.name}: {exc}", file=sys.stderr)
-            errors += 1
-    if errors:
-        print(f"Deleted {len(to_delete) - errors} file(s); {errors} failed.")
+    deleted, error_messages = delete_files(to_delete)
+    for message in error_messages:
+        print(message, file=sys.stderr)
+    if error_messages:
+        print(f"Deleted {deleted} file(s); {len(error_messages)} failed.")
         return 1
-    print(f"Deleted {len(to_delete)} file(s).")
+    print(f"Deleted {deleted} file(s).")
     return 0
 
 

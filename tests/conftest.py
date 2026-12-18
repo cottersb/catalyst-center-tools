@@ -1,17 +1,21 @@
 import json
 import os
 import uuid
+from pathlib import Path
 
 # Loader tests pass an explicit path. Do not read a real controllers.env.
 os.environ["CATALYST_CONTROLLERS_FILE"] = (
     "/tmp/catalyst-center-tools-pytest-no-controllers"
 )
+# Menu auto-clean must not inherit a developer .env preference during tests.
+os.environ.pop("CLEAN_REPORTS_ALWAYS", None)
 
 import pytest
 import requests
 
 import catalyst_endpoints
 import catalyst_versions
+import config
 from audit_helpers import compare_cli, no_sleep, world  # noqa: F401 (shared fixtures)
 
 
@@ -34,6 +38,27 @@ def isolated_version_state(monkeypatch):
     yield
     catalyst_versions.clear_detected()
     catalyst_endpoints.reset_preferences()
+
+
+@pytest.fixture(autouse=True)
+def isolated_clean_reports_pref(monkeypatch, tmp_path_factory):
+    """
+    Keep CLEAN_REPORTS_ALWAYS out of the process and away from a real .env.
+
+    Menu start reloads .env for this pref even when controllers.env supplies
+    credentials; tests must not pick up a developer file.
+    """
+    monkeypatch.delenv("CLEAN_REPORTS_ALWAYS", raising=False)
+    isolated = tmp_path_factory.mktemp("dot-env-isol") / ".env"
+    isolated.write_text("", encoding="utf-8")
+
+    def _path(path=None, *, for_write=False):
+        del for_write
+        if path is not None:
+            return Path(path)
+        return isolated
+
+    monkeypatch.setattr(config, "env_file_path", _path)
 
 
 @pytest.fixture
