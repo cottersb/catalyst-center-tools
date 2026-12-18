@@ -608,6 +608,25 @@ def test_audit_view_options_do_not_run(tool):
     assert feed.remaining == []
 
 
+def test_controller_audit_view_site_code_flagging_is_opt_in():
+    """View must not list site-code-in-name as a default finding category."""
+    tool = next(entry for entry in menu.TOOLS if entry["title"] == "Controller audit")
+    text = "\n".join(tool["view"])
+    assert "names containing the site code" not in text
+    assert "opt-in via template_naming" in text
+    assert "off by default" in text
+
+
+def test_menu_markers_match_tool_defaults():
+    import check_cdp_isis
+    import check_redundancy
+
+    assert menu.CDP_MARKERS == tuple(
+        marker.strip("-") for marker in check_cdp_isis.DEFAULT_MARKERS
+    )
+    assert menu.REDUNDANCY_MARKERS == check_redundancy.AUDIT_ROLES
+
+
 # --- templates, an option of the controller audit ----------------------------------------
 
 

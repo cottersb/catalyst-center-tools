@@ -124,8 +124,6 @@ DEFAULT_RULES = (
           "site_location_server_settings", ["*"], mode="ignore"),
 )
 
-_BY_KEY = {rule.key: rule for rule in DEFAULT_RULES}
-
 
 def library_notice(filename):
     """Message for a library module run as a script."""

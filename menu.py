@@ -13,6 +13,8 @@ import time
 from pathlib import Path
 
 import audit_engine
+import check_cdp_isis
+import check_redundancy
 import cleanup_reports
 import config
 
@@ -25,8 +27,9 @@ class Cancelled(Exception):
     """The operator backed out of the current prompt."""
 
 
-CDP_MARKERS = ("EN", "IN", "CP", "BN", "DS", "DP", "DH")
-REDUNDANCY_MARKERS = ("EN", "IN", "CP", "BN", "DS")
+# Same role lists as the CLI tools (stripped dashes for the checklist labels).
+CDP_MARKERS = tuple(marker.strip("-") for marker in check_cdp_isis.DEFAULT_MARKERS)
+REDUNDANCY_MARKERS = check_redundancy.AUDIT_ROLES
 SITE_TYPES = ("area", "building", "floor")
 
 LOCATION_HELP = (
@@ -894,7 +897,7 @@ TOOLS = (
             "scope — Settings only, Templates only, or Settings and templates.",
             "Deployment specific settings (NTP, AAA, DNS, DHCP, banner, ...) only need to be set; on/off and fixed settings must match the baseline.",
             "config file — optional JSON with rule overrides, template_projects, template_naming and template_ignore (Advanced). See audit.example.json.",
-            "CLI templates — compares the templates of one Template Programmer project with the baseline controller: names containing the site code (the controller's 4-letter NAME), templates missing or extra, and content differences (latest committed version; site code and IP addresses ignored, ACL entries and secret values compared by presence only, with trailing dates on ACL names stripped; see template_ignore in the config file). Asks for the project name(s); a blank answer uses TEMPLATE_PROJECT from controllers.env. Templates that only one side has are listed as possible renames when their bodies are identical or their names are nearly the same once site codes and a trailing date/version suffix are removed (still counted as missing and extra); Advanced can set the diff length and, by default, also compare the content of those pairs.",
+            "CLI templates — compares the templates of one Template Programmer project with the baseline controller: templates missing or extra, and content differences (latest committed version; site code and IP addresses ignored, ACL entries and secret values compared by presence only, with trailing dates on ACL names stripped; see template_ignore in the config file). Flagging names that contain the site code (the controller's 4-letter NAME) is opt-in via template_naming in the config file (off by default). Asks for the project name(s); a blank answer uses TEMPLATE_PROJECT from controllers.env. Templates that only one side has are listed as possible renames when their bodies are identical or their names are nearly the same once site codes and a trailing date/version suffix are removed (still counted as missing and extra); Advanced can set the diff length and, by default, also compare the content of those pairs.",
             "pacing — seconds between requests, retries and timeout per request (Advanced).",
             "list only — Advanced can print the settings checked without contacting a controller.",
             "output — base file name (default: controller_audit_TIMESTAMP).",
