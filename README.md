@@ -18,6 +18,7 @@ Runtime dependencies are `requests` and `openpyxl`, plus the standard library. U
 | `update_buildings.py` | `cct-update-buildings` | Export or mass-update building address / GPS from CSV (dry-run by default) |
 | `settings_audit.py` | `cct-settings-audit` | Compare the Global-level settings of separate controllers with a baseline controller (settings must be set, or match for fixed values); optional `--templates` adds a CLI template audit; Excel report |
 | `site_audit.py` | `cct-site-audit` | The same checks across the sites of one controller against a baseline site; Excel report |
+| `cleanup_reports.py` | `cct-cleanup-reports` | List or delete locally generated report files older than a retention window (keeps one copy per family) |
 | `get_token.py` | `cct-get-token` | Check that authentication works |
 | `mock_test.py` | | Local dry run of the command-runner pipeline with mocked HTTP |
 
@@ -285,6 +286,16 @@ python update_buildings.py apply -i buildings_corrected.csv            # dry run
 python update_buildings.py apply -i buildings_corrected.csv --commit   # write
 ```
 
+### Clean old reports
+
+Finds timestamped Excel and CSV reports written by any of the tools in the current working directory (or `--dir`), groups them by family (basename with the `YYYYMMDD_HHMMSS` timestamp removed), and lists files older than 30 days. At least one copy of each family is always kept (the newest, when every copy is older than the window). Location / site-code prefixes from multi-controller runs stay in the family name, so reports for different locations are kept separately. Default is a dry run; pass `--apply` to delete.
+
+```bash
+python cleanup_reports.py
+python cleanup_reports.py --days 14
+python cleanup_reports.py --dir /path/to/reports --apply
+```
+
 ## Development
 
 ```bash
@@ -308,6 +319,7 @@ scripts/install_hooks.sh
 ## Safety
 
 - `update_buildings.py` writes nothing unless `--commit` is passed.
+- `cleanup_reports.py` deletes nothing unless `--apply` is passed.
 - `settings_audit.py` (also with `--templates`) and `site_audit.py` only read: GET requests only.
 - `run_commands.py`, `check_cdp_isis.py` and `check_redundancy.py` use read-only CLI through the command runner; resync affects inventory only.
 - Scripts can touch many devices. Confirm scope before a live run, and prefer dry runs and mocks first.

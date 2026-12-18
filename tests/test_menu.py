@@ -107,6 +107,7 @@ def test_view_options_does_not_run():
         ("4", "power_report", []),
         ("5", "update_buildings", ["export", "-o", "buildings_current.csv"]),
         ("6", "get_token", []),
+        ("9", "cleanup_reports", []),
     ],
 )
 def test_run_uses_cli_defaults(choice, module, argv):
@@ -114,6 +115,22 @@ def test_run_uses_cli_defaults(choice, module, argv):
     code, _output, feed = run_menu([choice, "1", "", QUIT], runner)
     assert code == 0
     assert calls == [(module, argv)]
+    assert feed.remaining == []
+
+
+def test_cleanup_reports_advanced_apply(tmp_path):
+    calls, runner = recording_runner()
+    # 9 Clean old reports → Advanced → days 14 → directory tmp → delete y → confirm y
+    code, _output, feed = run_menu(
+        ["9", "3", "14", str(tmp_path), "y", "y", "", QUIT],
+        runner,
+    )
+    assert code == 0
+    assert calls == [(
+        "cleanup_reports",
+        ["--days", "14", "--dir", str(tmp_path), "--apply"],
+    )]
+    assert any("permanently delete" in prompt for prompt in feed.prompts)
     assert feed.remaining == []
 
 
@@ -353,7 +370,8 @@ COMPARE, SITES_AUDIT = "7", "8"
 
 def test_audit_tools_are_listed_after_the_existing_ones():
     titles = [tool["title"] for tool in menu.TOOLS]
-    assert titles[6:] == ["Controller audit", "Site audit"]
+    assert titles[6:8] == ["Controller audit", "Site audit"]
+    assert titles[8] == "Clean old reports"
     assert titles[:6][-1] == "Get token"
 
 

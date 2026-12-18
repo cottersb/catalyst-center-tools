@@ -404,6 +404,31 @@ def run_buildings(ui):
     return args
 
 
+def run_cleanup_reports(ui):
+    """Dry-run with the script defaults; no controller needed."""
+    del ui
+    return []
+
+
+def form_cleanup_reports(ui):
+    days = ui.number("Keep reports newer than (days)", 30, kind=int, low=0)
+    directory = ui.optional("Directory", ".")
+    args = []
+    if _changed(days, 30):
+        args.extend(["--days", str(days)])
+    if directory and directory != ".":
+        args.extend(["--dir", directory])
+    if ui.confirm("Delete files (not a dry run)?"):
+        if not ui.confirm(
+            "This will permanently delete old report files. Continue?",
+            only_y=True,
+        ):
+            ui.say("Not started.")
+            raise Cancelled()
+        args.append("--apply")
+    return args
+
+
 def form_buildings(ui):
     controllers = require_controllers(ui)
     choice = ui.choose("Buildings", ["Export", "Apply"], allow_back=True)
@@ -760,6 +785,23 @@ TOOLS = (
         ),
         "run": run_site_audit,
         "advanced": form_site_audit,
+    },
+    {
+        "title": "Clean old reports",
+        "module": "cleanup_reports",
+        "script": "cleanup_reports.py",
+        "summary": "List or delete locally generated report files older than a retention window.",
+        "view": (
+            "List or delete locally generated Excel/CSV report files older than a retention window.",
+            "Applies to timestamped reports from every tool (inventory, checks, power, audits), not only the controller audit.",
+            "Files are grouped by family (basename with the timestamp removed; location / site-code prefixes stay). At least one copy of each family is kept.",
+            "Run is a dry run (lists what would be removed). Advanced can set the retention days, directory and --apply.",
+            "days — delete files older than this many days (default: 30).",
+            "directory — folder to scan (default: current working directory).",
+            "apply — permanently delete eligible files (off by default; asks before deleting).",
+        ),
+        "run": run_cleanup_reports,
+        "advanced": form_cleanup_reports,
     },
 )
 
