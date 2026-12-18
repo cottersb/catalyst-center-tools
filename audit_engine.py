@@ -293,22 +293,24 @@ def fetch_setting(client, operation, site_id):
     Read one per-site settings endpoint, inherited values included. Never raises.
 
     For telemetry settings, some controllers answer NCND00050 (HTTP 500). The
-    call is retried without `_inherited`; a remaining NCND00050 is recorded as
-    N/A so match checks do not cascade ERROR to peers on other releases.
+    call is retried with `_inherited=false`, then with no query; a remaining
+    NCND00050 is recorded as N/A so match checks do not cascade ERROR to peers
+    on other releases.
     """
     observation, _variant = read(
         client, operation, lambda variant, offset: {"_inherited": "true"}, site_id=site_id
     )
     if operation != "site_telemetry_settings" or not _is_ncnd00050(observation):
         return observation
-    retry, _ = read(
-        client, operation, lambda variant, offset: {}, site_id=site_id
-    )
-    if retry.status == "ok":
-        return retry
-    if _is_ncnd00050(retry) or _is_ncnd00050(observation):
-        return Observation("na", message=_TELEMETRY_NCND00050_NA)
-    return retry
+    for params in ({"_inherited": "false"}, {}):
+        retry, _ = read(
+            client, operation, lambda variant, offset, p=params: p, site_id=site_id
+        )
+        if retry.status == "ok":
+            return retry
+        if not _is_ncnd00050(retry):
+            return retry
+    return Observation("na", message=_TELEMETRY_NCND00050_NA)
 
 
 # --- sites ----------------------------------------------------------------------
@@ -572,7 +574,9 @@ def run_audit(client, rules, *, baseline_ref=None, site_patterns=None, types=Non
         )
 
     try:
-        all_sites = sites_api.get_sites(client.token, controller=client.controller)
+        all_sites = sites_api.get_sites(
+            client.token, controller=client.controller, for_settings=True,
+        )
     except Exception as exc:
         raise AuditError(f"could not list sites: {exc}") from None
     all_sites = [s for s in all_sites if isinstance(s, dict) and s.get("id")]

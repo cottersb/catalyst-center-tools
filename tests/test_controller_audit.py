@@ -314,7 +314,7 @@ def test_telemetry_ncnd00050_on_baseline_does_not_error_peers(world):
 
 
 def test_telemetry_ncnd00050_retries_without_inherited(world):
-    """If `_inherited=true` triggers NCND00050, a bare GET that succeeds is used."""
+    """If `_inherited=true` triggers NCND00050, a later GET without it succeeds."""
     add, _controllers, deployments = world
     add("controller_a", "3.1.6")
     add("controller_b", "3.2.3")
@@ -327,6 +327,32 @@ def test_telemetry_ncnd00050_retries_without_inherited(world):
     deployments["controller_b"].overrides[("gid-controller_b", "site_telemetry_settings")] = flaky
     result = compare(world)
     assert cell(result, "controller_b", "telemetry.wireless").status == PASS
+    assert result.problems() == []
+
+
+def test_settings_prefer_sites_list_id_for_telemetry(world):
+    """
+    Network Settings docs take the site id from GET /sites. When /site and /sites
+    disagree, settings (including telemetry) must use the /sites id.
+    """
+    add, _controllers, deployments = world
+    add("controller_a", "2.3.7.9")
+    add("controller_b", "2.3.7.9")
+    dep = deployments["controller_b"]
+    legacy_id = dep.global_id
+    design_id = "design-gid-controller_b"
+    dep.design_sites = [
+        site_record(design_id, "Global", "Global", "area"),
+    ]
+    dep.set_settings(design_id)
+    # Legacy /site id answers NCND00050 for telemetry; design id succeeds.
+    dep.overrides[(legacy_id, "site_telemetry_settings")] = Reply(_NCND00050, 500)
+    result = compare(world)
+    assert cell(result, "controller_b", "telemetry.wireless").status == PASS
+    assert any(
+        f"/sites/{design_id}/telemetrySettings" in path
+        for path, _params, _headers in dep.settings_calls(design_id)
+    )
     assert result.problems() == []
 
 
@@ -364,7 +390,8 @@ def test_site_list_failure_is_an_error_for_that_controller(world, monkeypatch):
     original = deployments["controller_b"].get
 
     def broken(url, **kwargs):
-        if urlparse(url).path == "/dna/intent/api/v1/site":
+        # Settings audits prefer GET /sites; break both list paths.
+        if urlparse(url).path in ("/dna/intent/api/v1/site", "/dna/intent/api/v1/sites"):
             return Reply({}, 500)
         return original(url, **kwargs)
 

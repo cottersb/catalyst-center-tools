@@ -167,10 +167,12 @@ class Fleet:
     def get(self, url, headers=None, params=None, verify=True, timeout=None):
         path = urlparse(url).path
         self.calls.append((path, dict(params or {}), dict(headers or {})))
-        if path == "/dna/intent/api/v1/site":
+        if path in ("/dna/intent/api/v1/site", "/dna/intent/api/v1/sites"):
+            records = getattr(self, "design_sites", None) if path.endswith("/sites") else None
+            records = records if records is not None else self.sites
             offset = int((params or {}).get("offset", 1))
             limit = int((params or {}).get("limit", 500))
-            page = self.sites[offset - 1: offset - 1 + limit]
+            page = records[offset - 1: offset - 1 + limit]
             return Reply({"response": page})
         match = re.fullmatch(r"/dna/intent/api/v1/sites/([^/]+)/(\w+)", path)
         if not match:

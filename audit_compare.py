@@ -122,7 +122,10 @@ def collect_global(controller, rules, *, login, delay, retries, timeout, entry, 
 
     log(f"  {controller.name}: finding the {GLOBAL_NAME} site")
     try:
-        all_sites = sites_api.get_sites(client.token, name=GLOBAL_NAME, controller=controller)
+        # Prefer /sites so the Global id matches Network Settings path docs.
+        all_sites = sites_api.get_sites(
+            client.token, name=GLOBAL_NAME, controller=controller, for_settings=True,
+        )
         root = find_global([s for s in all_sites if isinstance(s, dict) and s.get("id")])
     except AuditError as exc:
         entry.note = str(exc)

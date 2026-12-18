@@ -77,6 +77,13 @@ OPERATIONS = {
         Variant(f"{_INTENT}/site"),
         Variant(f"{_INTENT}/sites", shape="sites_v1"),
     ),
+    # Network Settings endpoints (`/sites/{id}/...Settings`) document the site
+    # id as coming from GET /sites. Prefer that list for settings audits so the
+    # id matches what telemetrySettings and siblings expect.
+    "sites_for_settings": (
+        Variant(f"{_INTENT}/sites", shape="sites_v1"),
+        Variant(f"{_INTENT}/site"),
+    ),
     "site_update": (
         Variant(f"{_INTENT}/site/{{site_id}}"),
         Variant("/dna/intent/api/v2/buildings/{site_id}", shape="buildings_v2"),
