@@ -77,15 +77,29 @@ def _local_file(name):
     return Path(__file__).resolve().parent / name
 
 
+def env_file_path(path=None, *, for_write=False):
+    """
+    Explicit path, else ./.env when present, else .env next to this module.
+
+    When for_write is True and neither file exists yet, prefer ./.env so a new
+    preference key is created next to where the operator ran the menu.
+    """
+    if path is not None:
+        return Path(path)
+    cwd_path = Path.cwd() / ".env"
+    if cwd_path.is_file():
+        return cwd_path
+    module_path = Path(__file__).resolve().parent / ".env"
+    if module_path.is_file() or not for_write:
+        return module_path
+    return cwd_path
+
+
 def _load_env_file(path=None):
     """
     Load KEY=VALUE pairs from a .env file, replacing any value already set.
     """
-    if path is None:
-        path = _local_file(".env")
-    else:
-        path = Path(path)
-
+    path = env_file_path(path)
     if not path.is_file():
         return
 
@@ -102,6 +116,98 @@ def _load_env_file(path=None):
 def _env_bool(name, default="false"):
     """Parse a truthy env string (true/1/yes); missing uses default."""
     return os.getenv(name, default).lower() in ("true", "1", "yes")
+
+
+def _rewrite_env_key(path, key, value=None):
+    """
+    Append, update, or remove one KEY= in a .env file.
+
+    Other lines (including comments and blank lines) are left as-is. When value
+    is None the key is removed. Creates the file only when writing a value and
+    the path does not exist yet.
+    """
+    path = Path(path)
+    if path.is_file():
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        except OSError as exc:
+            raise ControllerConfigError(f".env file not readable: {path}") from exc
+    else:
+        if value is None:
+            return path
+        lines = []
+
+    prefix = f"{key}="
+    export_prefix = f"export {key}="
+    kept = []
+    replaced = False
+    for line in lines:
+        stripped = line.lstrip()
+        if stripped.startswith(prefix) or stripped.startswith(export_prefix):
+            if value is None:
+                replaced = True
+                continue
+            ending = "\n" if line.endswith("\n") else ""
+            kept.append(f"{key}={value}{ending}")
+            replaced = True
+            continue
+        kept.append(line)
+
+    if value is not None and not replaced:
+        if kept and not kept[-1].endswith("\n"):
+            kept[-1] = kept[-1] + "\n"
+        kept.append(f"{key}={value}\n")
+
+    try:
+        if not kept:
+            if path.is_file():
+                path.write_text("", encoding="utf-8")
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("".join(kept), encoding="utf-8")
+    except OSError as exc:
+        raise ControllerConfigError(f".env file not writable: {path}") from exc
+    return path
+
+
+def update_env_key(key, value, path=None):
+    """Set KEY=VALUE in .env (append or replace that key only). Reloads into os.environ."""
+    target = env_file_path(path, for_write=True)
+    _rewrite_env_key(target, key, str(value))
+    os.environ[key] = str(value)
+    return target
+
+
+def remove_env_key(key, path=None):
+    """Remove KEY from .env if present. Drops it from os.environ too."""
+    target = env_file_path(path, for_write=True)
+    _rewrite_env_key(target, key, None)
+    os.environ.pop(key, None)
+    return target
+
+
+def clean_reports_always(*, reload=True):
+    """
+    True when CLEAN_REPORTS_ALWAYS is set in .env (or the process environment).
+
+    Reloads .env by default so menu prefs still apply when controllers.env
+    supplies controller credentials.
+    """
+    if reload:
+        _load_env_file()
+    return _env_bool("CLEAN_REPORTS_ALWAYS", "false")
+
+
+def set_clean_reports_always(enabled, path=None):
+    """
+    Persist or clear CLEAN_REPORTS_ALWAYS in .env only.
+
+    enabled True writes CLEAN_REPORTS_ALWAYS=1 (creates the key, and the file
+    when needed). enabled False removes the key; it does not write =0.
+    """
+    if enabled:
+        return update_env_key("CLEAN_REPORTS_ALWAYS", "1", path=path)
+    return remove_env_key("CLEAN_REPORTS_ALWAYS", path=path)
 
 
 def _bool_value(value, default=False):

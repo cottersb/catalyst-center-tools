@@ -87,12 +87,13 @@ Every variable the code reads. "Where" says which file it can go in: `.env` (or 
 | `TEMPLATE_PROJECT` | both | Optional | none | `Example Project` | `settings_audit.py --templates` / `--templates-only`; the menu's Controller audit | The Template Programmer project the template audit reads for that controller. `--project` and the audit config file override it. A controller with no project from any of the three stops the template audit before any request. Ignored by every other tool |
 | `CATALYST_CONTROLLERS_FILE` | `.env` or environment only | Optional | `./controllers.env`, else `controllers.env` next to the source files | `/path/to/controllers.env` | Every tool | Path to the controllers file. Only used when it names an existing file; otherwise the `.env` controller is used. Not read from inside `controllers.env` |
 | `CATALYST_SUPPRESS_INSECURE_SSL_WARNING` | `.env` or environment only | Optional | `true` | `false` | Every tool | When certificate verification is off, hides the urllib3 "Unverified HTTPS request" warning on every call. Process-wide; set `false` to see the warnings again. Not read from `controllers.env` |
+| `CLEAN_REPORTS_ALWAYS` | `.env` or environment only | Optional | unset (ask) | `1` | `menu.py` | When `1`, `true` or `yes`, the menu cleans old local report files at start without asking. The menu writes `CLEAN_REPORTS_ALWAYS=1` only when you answer `a` (always) at the start prompt; clear it from Clean old reports (does not write `=0`). Still loaded from `.env` when `controllers.env` supplies controller credentials. Not read from `controllers.env` |
 
 Precedence and file handling:
 
 - `.env` and `controllers.env` are read from the current directory, or next to the source files in a checkout. Both are gitignored. Never commit real credentials.
 - A key in `.env` replaces the same variable in the process environment. Variables the file does not set still come from the environment, so CI can inject them.
-- When `controllers.env` exists, each block is complete on its own: connection variables are taken from the block only, never merged from `.env` or the environment. Keys the code does not know are ignored.
+- When `controllers.env` exists, each block is complete on its own: connection variables are taken from the block only, never merged from `.env` or the environment. Menu preferences such as `CLEAN_REPORTS_ALWAYS` still come from `.env` (or the process environment). Keys the code does not know are ignored.
 - Lines can be `KEY=value` or `export KEY=value`; `#` starts a comment line; matching single or double quotes around a value are removed. There is no variable expansion and no multi-line value.
 
 ### Supported versions
@@ -289,6 +290,8 @@ python update_buildings.py apply -i buildings_corrected.csv --commit   # write
 ### Clean old reports
 
 Finds timestamped Excel and CSV reports written by any of the tools in the current working directory (or `--dir`), groups them by family (basename with the `YYYYMMDD_HHMMSS` timestamp removed), and lists files older than 30 days. At least one copy of each family is always kept (the newest, when every copy is older than the window). Location / site-code prefixes from multi-controller runs stay in the family name, so reports for different locations are kept separately. Default is a dry run; pass `--apply` to delete.
+
+`python menu.py` offers the same cleanup at start: it lists files that would be removed and kept, then prompts `y` / `n` / `a` (default `n`). Answer `a` to save `CLEAN_REPORTS_ALWAYS=1` in `.env` so later menu starts clean without asking; clear that preference from the Clean old reports menu entry. The preference stays in `.env` even when `controllers.env` supplies controller credentials. The Clean old reports entry remains for manual runs with parameters.
 
 ```bash
 python cleanup_reports.py
