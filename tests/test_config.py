@@ -2,6 +2,7 @@
 
 import base64
 import os
+from pathlib import Path
 
 import pytest
 import requests
@@ -316,3 +317,91 @@ def test_output_base_defaults_to_a_timestamped_name_and_prefixes_locations(monke
     assert config.output_base(None, "report", controller, False) == "report_20260101_000000"
     assert config.output_base(None, "report", controller, True) == "site_a_report_20260101_000000"
     assert config.output_base("mine", "report", controller, True) == "site_a_mine"
+
+
+def test_update_env_key_appends_without_wiping_other_keys(tmp_path, monkeypatch):
+    path = tmp_path / ".env"
+    path.write_text(
+        "\n".join([
+            "# keep me",
+            "CATALYST_IP=10.1.1.1",
+            "CATALYST_PORT=443",
+            "",
+        ]),
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("CLEAN_REPORTS_ALWAYS", raising=False)
+
+    config.update_env_key("CLEAN_REPORTS_ALWAYS", "1", path=path)
+
+    text = path.read_text(encoding="utf-8")
+    assert "# keep me" in text
+    assert "CATALYST_IP=10.1.1.1" in text
+    assert "CATALYST_PORT=443" in text
+    assert "CLEAN_REPORTS_ALWAYS=1" in text
+    assert os.environ["CLEAN_REPORTS_ALWAYS"] == "1"
+
+
+def test_update_env_key_replaces_existing_line_only(tmp_path, monkeypatch):
+    path = tmp_path / ".env"
+    path.write_text(
+        "CATALYST_IP=10.1.1.1\nCLEAN_REPORTS_ALWAYS=0\nTEMPLATE_PROJECT=Demo\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("CLEAN_REPORTS_ALWAYS", "0")
+
+    config.update_env_key("CLEAN_REPORTS_ALWAYS", "1", path=path)
+
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert lines == [
+        "CATALYST_IP=10.1.1.1",
+        "CLEAN_REPORTS_ALWAYS=1",
+        "TEMPLATE_PROJECT=Demo",
+    ]
+    assert os.environ["CLEAN_REPORTS_ALWAYS"] == "1"
+
+
+def test_set_clean_reports_always_creates_key_only_when_enabled(tmp_path, monkeypatch):
+    path = tmp_path / ".env"
+    path.write_text("CATALYST_IP=10.9.9.9\n", encoding="utf-8")
+    monkeypatch.delenv("CLEAN_REPORTS_ALWAYS", raising=False)
+
+    config.set_clean_reports_always(True, path=path)
+    assert "CLEAN_REPORTS_ALWAYS=1" in path.read_text(encoding="utf-8")
+    assert config.clean_reports_always(reload=False) is True
+
+    config.set_clean_reports_always(False, path=path)
+    text = path.read_text(encoding="utf-8")
+    assert "CLEAN_REPORTS_ALWAYS" not in text
+    assert "CATALYST_IP=10.9.9.9" in text
+    assert config.clean_reports_always(reload=False) is False
+
+
+def test_clean_reports_always_reloads_dotenv_when_controllers_file_is_used(
+    tmp_path, monkeypatch
+):
+    """Prefs in .env still apply when controllers.env supplies credentials."""
+    controllers = tmp_path / "controllers.env"
+    controllers.write_text(
+        "\n".join([
+            "NAME=site_a",
+            "CATALYST_IP=10.1.1.1",
+            "CATALYST_USERNAME=admin",
+            "CATALYST_PASSWORD=change-me",
+            "",
+        ]),
+        encoding="utf-8",
+    )
+    env_path = tmp_path / ".env"
+    env_path.write_text("CLEAN_REPORTS_ALWAYS=1\n", encoding="utf-8")
+    monkeypatch.setenv("CATALYST_CONTROLLERS_FILE", str(controllers))
+    monkeypatch.delenv("CLEAN_REPORTS_ALWAYS", raising=False)
+    monkeypatch.setattr(
+        config,
+        "env_file_path",
+        lambda path=None, *, for_write=False: Path(path) if path is not None else env_path,
+    )
+
+    assert config.clean_reports_always(reload=False) is False
+    assert load_controllers()[0].name == "site_a"
+    assert config.clean_reports_always(reload=True) is True

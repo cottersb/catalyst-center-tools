@@ -1,12 +1,19 @@
 """Menu prompts, argv, and the controllers.env location checklist."""
 
+import os
+import time
+from pathlib import Path
+
 import pytest
 
+import config
 import menu
 from check_cdp_isis import build_parser as cdp_parser
 from power_report import build_parser as power_parser
 from run_commands import build_parser as commands_parser
 from update_buildings import build_parser as buildings_parser
+
+DAY = 86400
 
 
 QUIT = "q"
@@ -29,15 +36,24 @@ def scripted(lines):
     return _input
 
 
-def run_menu(lines, runner):
+def run_menu(lines, runner, *, auto_clean=False):
     output = []
     feed = scripted(lines)
     code = menu.run_menu(
         input_fn=feed,
         output_fn=output.append,
         runner=runner,
+        auto_clean=auto_clean,
     )
     return code, output, feed
+
+
+def _touch_report(path, *, age_days):
+    path = Path(path)
+    path.write_text("report\n", encoding="utf-8")
+    when = time.time() - (age_days * DAY)
+    os.utime(path, (when, when))
+    return path
 
 
 def recording_runner():
@@ -143,6 +159,104 @@ def test_cleanup_reports_advanced_apply(tmp_path):
         ["--days", "14", "--dir", str(tmp_path), "--apply"],
     )]
     assert any("permanently delete" in prompt for prompt in feed.prompts)
+    assert feed.remaining == []
+
+
+def test_auto_clean_prompt_default_n_leaves_files(tmp_path, monkeypatch):
+    old = _touch_report(tmp_path / "controller_audit_20250101_120000.xlsx", age_days=40)
+    recent = _touch_report(tmp_path / "controller_audit_20260301_120000.xlsx", age_days=1)
+    monkeypatch.chdir(tmp_path)
+    calls, runner = recording_runner()
+    code, output, feed = run_menu(["", QUIT], runner, auto_clean=True)
+    assert code == 0
+    assert calls == []
+    text = "\n".join(output)
+    assert old.name in text and recent.name in text
+    assert "Would remove:" in text and "Would keep:" in text
+    assert any("Clean old reports now?" in prompt for prompt in feed.prompts)
+    assert old.is_file() and recent.is_file()
+    assert feed.remaining == []
+
+
+def test_auto_clean_y_deletes_eligible_files(tmp_path, monkeypatch):
+    old = _touch_report(tmp_path / "controller_audit_20250101_120000.xlsx", age_days=40)
+    recent = _touch_report(tmp_path / "controller_audit_20260301_120000.xlsx", age_days=1)
+    monkeypatch.chdir(tmp_path)
+    calls, runner = recording_runner()
+    code, output, feed = run_menu(["y", QUIT], runner, auto_clean=True)
+    assert code == 0
+    assert calls == []
+    assert not old.exists()
+    assert recent.is_file()
+    assert "Deleted 1 file(s)." in "\n".join(output)
+    assert feed.remaining == []
+
+
+def test_auto_clean_a_writes_env_and_deletes(tmp_path, monkeypatch):
+    old = _touch_report(tmp_path / "site_audit_20250101_120000.xlsx", age_days=50)
+    recent = _touch_report(tmp_path / "site_audit_20260301_120000.xlsx", age_days=2)
+    env_path = tmp_path / ".env"
+    env_path.write_text("CATALYST_IP=10.1.1.1\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        config,
+        "env_file_path",
+        lambda path=None, *, for_write=False: Path(path) if path is not None else env_path,
+    )
+    calls, runner = recording_runner()
+    code, output, feed = run_menu(["a", QUIT], runner, auto_clean=True)
+    assert code == 0
+    assert calls == []
+    assert not old.exists()
+    assert recent.is_file()
+    text = env_path.read_text(encoding="utf-8")
+    assert "CATALYST_IP=10.1.1.1" in text
+    assert "CLEAN_REPORTS_ALWAYS=1" in text
+    assert "Saved CLEAN_REPORTS_ALWAYS=1" in "\n".join(output)
+    assert feed.remaining == []
+
+
+def test_auto_clean_always_pref_skips_prompt(tmp_path, monkeypatch):
+    old = _touch_report(tmp_path / "redundancy_20250101_120000_summary.csv", age_days=45)
+    recent = _touch_report(tmp_path / "redundancy_20260301_120000_summary.csv", age_days=1)
+    env_path = tmp_path / ".env"
+    env_path.write_text("CLEAN_REPORTS_ALWAYS=1\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        config,
+        "env_file_path",
+        lambda path=None, *, for_write=False: Path(path) if path is not None else env_path,
+    )
+    monkeypatch.delenv("CLEAN_REPORTS_ALWAYS", raising=False)
+    calls, runner = recording_runner()
+    code, output, feed = run_menu([QUIT], runner, auto_clean=True)
+    assert code == 0
+    assert calls == []
+    assert not old.exists()
+    assert recent.is_file()
+    assert "CLEAN_REPORTS_ALWAYS is set; cleaning now." in "\n".join(output)
+    assert not any("Clean old reports now?" in prompt for prompt in feed.prompts)
+    assert feed.remaining == []
+
+
+def test_cleanup_menu_clears_always_preference(tmp_path, monkeypatch):
+    env_path = tmp_path / ".env"
+    env_path.write_text("CATALYST_IP=10.1.1.1\nCLEAN_REPORTS_ALWAYS=1\n", encoding="utf-8")
+    monkeypatch.setattr(
+        config,
+        "env_file_path",
+        lambda path=None, *, for_write=False: Path(path) if path is not None else env_path,
+    )
+    config._load_env_file(env_path)
+    calls, runner = recording_runner()
+    # 9 → Run → clear always y → pause → quit
+    code, output, feed = run_menu(["9", "1", "y", "", QUIT], runner)
+    assert code == 0
+    assert calls == [("cleanup_reports", [])]
+    text = env_path.read_text(encoding="utf-8")
+    assert "CLEAN_REPORTS_ALWAYS" not in text
+    assert "CATALYST_IP=10.1.1.1" in text
+    assert "Cleared CLEAN_REPORTS_ALWAYS" in "\n".join(output)
     assert feed.remaining == []
 
 
