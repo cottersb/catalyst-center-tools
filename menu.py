@@ -65,31 +65,41 @@ class Prompter:
             raise QuitMenu()
 
     def choose(self, title, labels, *, default_index=None, allow_back=False):
-        """Ask for one entry. Returns the selected index. Back is the last number."""
+        """
+        Ask for one numbered entry. Returns the selected index.
+
+        Letter keys are reserved: q quits the menu, and b goes back when
+        allow_back is set. Anything else that is not a listed number re-prompts.
+        """
         while True:
             self.say("")
             if title:
                 self.say(title)
             for index, label in enumerate(labels, start=1):
                 self.say(f"  {index}. {label}")
-            back_number = None
             if allow_back:
-                back_number = len(labels) + 1
-                self.say(f"  {back_number}. Back")
+                self.say("  b. Back")
+            self.say("  q. Quit")
             if default_index is None:
                 prompt = "Choice: "
             else:
                 prompt = f"Choice [{default_index + 1}]: "
             raw = self.ask(prompt)
+            key = raw.lower()
+            if key == "q":
+                raise QuitMenu()
+            if allow_back and key == "b":
+                raise Cancelled()
             if raw == "" and default_index is not None:
                 return default_index
             if raw.isdigit():
                 number = int(raw)
-                if back_number is not None and number == back_number:
-                    raise Cancelled()
                 if 1 <= number <= len(labels):
                     return number - 1
-            self.say("Enter a number from the list.")
+            if allow_back:
+                self.say("Enter a number from the list, b to go back, or q to quit.")
+            else:
+                self.say("Enter a number from the list, or q to quit.")
 
     def choose_many(self, title, labels, *, empty_means="none", minimum=0, allow_back=True):
         """
@@ -97,27 +107,32 @@ class Prompter:
 
         Enter selects every label when empty_means is "all", otherwise none.
         Typed numbers are comma-separated. The result keeps catalog order.
-        Back is the last number and is not a selection.
+        Letter keys: q quits; b alone goes back when allow_back is set.
         """
         while True:
             self.say("")
             self.say(title)
             for index, label in enumerate(labels, start=1):
                 self.say(f"  {index}. {label}")
-            back_number = None
             if allow_back:
-                back_number = len(labels) + 1
-                self.say(f"  {back_number}. Back")
+                self.say("  b. Back")
+            self.say("  q. Quit")
             if empty_means == "all":
                 hint = "comma-separated numbers, Enter for all"
             else:
                 hint = "comma-separated numbers, Enter for none"
             raw = self.ask(f"Included ({hint}): ")
-            parts = [part.strip() for part in raw.split(",") if part.strip()]
-            if back_number is not None and parts == [str(back_number)]:
+            key = raw.lower()
+            if key == "q":
+                raise QuitMenu()
+            if allow_back and key == "b":
                 raise Cancelled()
-            if back_number is not None and str(back_number) in parts:
-                self.say(f"Enter {back_number} alone to go back.")
+            parts = [part.strip() for part in raw.split(",") if part.strip()]
+            if allow_back and any(part.lower() == "b" for part in parts):
+                self.say("Enter b alone to go back.")
+                continue
+            if any(part.lower() == "q" for part in parts):
+                self.say("Enter q alone to quit.")
                 continue
             if raw == "":
                 chosen = list(labels) if empty_means == "all" else []
@@ -483,12 +498,37 @@ def audit_baseline_controller(ui, controllers):
     return names[ui.choose("Baseline controller (the reference)", names, allow_back=True)]
 
 
+AUDIT_SCOPE_SETTINGS = 0
+AUDIT_SCOPE_TEMPLATES = 1
+AUDIT_SCOPE_ALL = 2
+
+AUDIT_SCOPE_LABELS = (
+    "Settings only",
+    "Templates only",
+    "Settings and templates",
+)
+
+
+def audit_scope_choice(ui):
+    """Settings, templates, or both. Returns one of the AUDIT_SCOPE_* indexes."""
+    return ui.choose("What to audit", list(AUDIT_SCOPE_LABELS), allow_back=True)
+
+
+def apply_audit_scope(args, scope):
+    """Append --templates or --templates-only for the chosen scope."""
+    if scope == AUDIT_SCOPE_TEMPLATES:
+        args.append("--templates-only")
+    elif scope == AUDIT_SCOPE_ALL:
+        args.append("--templates")
+
+
 def run_compare_controllers(ui):
     controllers = require_controllers(ui)
     baseline = audit_baseline_controller(ui, controllers)
+    scope = audit_scope_choice(ui)
     args = ["--baseline-controller", baseline, "--all"]
-    if ui.confirm("Also audit the CLI templates (Template Programmer)?"):
-        args.append("--templates")
+    apply_audit_scope(args, scope)
+    if scope != AUDIT_SCOPE_SETTINGS:
         args.extend(template_project_args(ui, controllers, optional=False))
     return args
 
@@ -551,12 +591,13 @@ def form_compare_controllers(ui):
     if config_file:
         args.extend(["--config", config_file])
 
-    if ui.confirm("Also audit the CLI templates (Template Programmer)?"):
-        if ui.confirm("Skip the settings checks and audit only the templates?"):
-            args.append("--templates-only")
-        else:
-            args.append("--templates")
-        pair_renames = ui.confirm("Also compare the content of templates that look renamed?")
+    scope = audit_scope_choice(ui)
+    apply_audit_scope(args, scope)
+    if scope != AUDIT_SCOPE_SETTINGS:
+        pair_renames = ui.confirm(
+            "Also compare the content of templates that look renamed?",
+            default_yes=True,
+        )
         args.extend(template_project_args(ui, controllers, optional=bool(config_file)))
         lines = ui.number("Longest diff kept per template (lines)", 40, kind=int, low=1)
         if lines != 40:
@@ -754,12 +795,13 @@ TOOLS = (
         "script": "settings_audit.py",
         "summary": "Compare Global-level settings of separate controllers with a baseline controller.",
         "view": (
-            "Compare Global-level settings of separate controllers with a baseline controller. Read-only; writes Excel. Same as cct-settings-audit. Optionally also audits CLI templates.",
+            "Compare Global-level settings of separate controllers with a baseline controller. Read-only; writes Excel. Same as cct-settings-audit. Scope chooses settings, CLI templates, or both.",
             "baseline controller — the reference, a NAME from controllers.env (required). Needs two or more controllers.",
             "controllers — All other controllers, or a checklist (Advanced). Run compares with all of them.",
+            "scope — Settings only, Templates only, or Settings and templates.",
             "Deployment specific settings (NTP, AAA, DNS, DHCP, banner, ...) only need to be set; on/off and fixed settings must match the baseline.",
             "config file — optional JSON with rule overrides, template_projects, template_naming and template_ignore (Advanced). See audit.example.json.",
-            "CLI templates (optional) — also compares the templates of one Template Programmer project with the baseline controller: names containing the site code (the controller's 4-letter NAME), templates missing or extra, and content differences (latest committed version; site code and IP addresses ignored, ACL entries and secret values compared by presence only, with trailing dates on ACL names stripped; see template_ignore in the config file). Asks for the project name(s); a blank answer uses TEMPLATE_PROJECT from controllers.env. Templates that only one side has are listed as possible renames when their bodies are identical or their names are nearly the same once site codes and a trailing date/version suffix are removed (still counted as missing and extra); Advanced can skip the settings checks, set the diff length and also compare the content of those pairs.",
+            "CLI templates — compares the templates of one Template Programmer project with the baseline controller: names containing the site code (the controller's 4-letter NAME), templates missing or extra, and content differences (latest committed version; site code and IP addresses ignored, ACL entries and secret values compared by presence only, with trailing dates on ACL names stripped; see template_ignore in the config file). Asks for the project name(s); a blank answer uses TEMPLATE_PROJECT from controllers.env. Templates that only one side has are listed as possible renames when their bodies are identical or their names are nearly the same once site codes and a trailing date/version suffix are removed (still counted as missing and extra); Advanced can set the diff length and, by default, also compare the content of those pairs.",
             "pacing — seconds between requests, retries and timeout per request (Advanced).",
             "list only — Advanced can print the settings checked, or the template naming rules, without contacting a controller.",
             "output — base file name (default: controller_audit_TIMESTAMP).",
@@ -839,11 +881,10 @@ def tool_session(ui, tool, runner):
         try:
             index = ui.choose(
                 f"{tool['title']} — {tool['summary']}",
-                ["Run", "View options", "Advanced", "Back"],
+                ["Run", "View options", "Advanced"],
+                allow_back=True,
             )
         except Cancelled:
-            return
-        if index == 3:
             return
         if index == 1:
             ui.say("")
@@ -863,13 +904,8 @@ def interact(ui, runner):
     titles = [tool["title"] for tool in TOOLS]
     while True:
         try:
-            index = ui.choose(
-                "Catalyst Center Tools",
-                titles + ["Quit"],
-            )
+            index = ui.choose("Catalyst Center Tools", titles)
         except QuitMenu:
-            return 0
-        if index == len(TOOLS):
             return 0
         tool_session(ui, TOOLS[index], runner)
 
