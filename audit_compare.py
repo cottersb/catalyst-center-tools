@@ -71,7 +71,7 @@ def judge_across(rule, extracted, baseline, is_baseline, subject, version, basel
         )
     if rule.mode == "match" and not rule.has_expected and not is_baseline and baseline is not None:
         if extracted.status in ("value", "empty"):
-            if baseline.status == "na":
+            if baseline.status in ("na", "error"):
                 return _not_comparable(
                     rule, subject, f"baseline does not provide it: {baseline.reason}"
                 )
@@ -136,13 +136,31 @@ def collect_global(controller, rules, *, login, delay, retries, timeout, entry, 
         log(f"  {controller.name}: {entry.note}")
         return _failed(rules, entry.note), version
 
+    # Some 2.3.7.x builds disagree on Global id between /sites and /site.
+    # Prefer /sites for the first try; keep the legacy id for telemetry retries.
+    alternate_global_ids = []
+    try:
+        legacy_sites = sites_api.get_sites(
+            client.token, name=GLOBAL_NAME, controller=controller, for_settings=False,
+        )
+        legacy = find_global(
+            [s for s in legacy_sites if isinstance(s, dict) and s.get("id")]
+        )
+        if legacy.get("id") and legacy["id"] != root["id"]:
+            alternate_global_ids.append(legacy["id"])
+    except Exception:
+        pass
+
     entry.ok = True
     observations = {}
     values = {}
     for rule in rules:
         if rule.operation not in observations:
             log(f"  {controller.name}: reading {rule.category} settings ({rule.operation})")
-            observations[rule.operation] = audit_engine.fetch_setting(client, rule.operation, root["id"])
+            observations[rule.operation] = audit_engine.fetch_setting(
+                client, rule.operation, root["id"],
+                alternate_site_ids=alternate_global_ids,
+            )
         values[rule.key] = audit_engine.extract(rule, observations[rule.operation], root["id"])
     entry.requests = client.requests_made
     entry.retried = client.retried
@@ -194,6 +212,12 @@ def run_compare(baseline, others, rules, *, login, delay=audit_engine.DEFAULT_DE
             if not uniform:
                 reason = f" ({cell.reason[:100]})" if cell.reason else ""
                 log(f"    {controller.name}: {rule.key}: {cell.status}{reason}")
+        # Surface a controller-level note when telemetrySettings hit NCND00050 so
+        # the Summary sheet explains peer N/A without looking like a tool crash.
+        telem = values.get("telemetry.wired_data_collection") or values.get("telemetry.wireless")
+        if telem is not None and telem.status == "na" and "NCND00050" in (telem.reason or ""):
+            note = "telemetrySettings returned NCND00050 after path/id/_inherited retries"
+            entry.note = f"{entry.note}; {note}" if entry.note else note
         result.requests_made += entry.requests
         result.retried += entry.retried
     return result

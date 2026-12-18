@@ -182,13 +182,13 @@ def test_failing_endpoint_is_an_error_not_an_abort(make_fleet):
     assert result.has_findings
 
 
-def test_baseline_endpoint_error_makes_dependent_hard_checks_errors(make_fleet):
+def test_baseline_endpoint_error_makes_dependent_match_checks_na(make_fleet):
     fleet, controller = standard_fleet(make_fleet, "3.1.6")
     fleet.overrides[("id-a", "site_telemetry_settings")] = Reply({}, 503)
     result = audit(controller)
     other = cell(result, "id-b", "telemetry.wired_data_collection")
-    assert other.status == ERROR
-    assert other.reason.startswith("baseline value unavailable")
+    assert other.status == NA
+    assert other.reason.startswith("baseline does not provide it")
 
 
 def test_non_json_body_is_an_error(make_fleet):
