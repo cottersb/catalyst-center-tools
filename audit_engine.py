@@ -206,7 +206,7 @@ class Observation:
 
 
 # Platform internal error some controllers return from telemetrySettings. Not a
-# missing path: the Intent API is documented on every tested release, but the
+# missing path: the Intent API is documented from the support floor up, but the
 # call can still fail. When the baseline hits this, peers on any release report
 # baseline-unavailable unless the failure is softened to N/A.
 _NCND00050 = "NCND00050"

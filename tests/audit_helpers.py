@@ -18,7 +18,10 @@ import config
 import settings_audit
 from config import Controller
 
+# API milestones (path-checked) plus one identical 2.3.7.x patch to prove
+# min-version inheritance. Do not add every patch here.
 RELEASES = ["2.3.7.9", "2.3.7.11", "3.1.6", "3.2.3"]
+MILESTONES = ["2.3.7.9", "3.1.6", "3.2.3"]
 SECRET = "placeholder-secret-value"
 
 ENDPOINTS = {
