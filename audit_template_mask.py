@@ -99,19 +99,20 @@ _ACE = re.compile(r"(?i)^\s*(?:\d+\s+)?(?:permit|deny|evaluate|dynamic)\b")
 _REMARK = re.compile(r"(?i)^\s*(?:\d+\s+)?remark\b")
 _DIRECTIVE = re.compile(r"^\s*#")
 
-# Trailing date on an ACL name only (not template names): after - _ or ., years 1900–2099.
-# An optional v/V may precede the date (MGMT-v2024-01-15 or MGMT-2024-01-15).
+# Trailing date on an ACL name only (not template names): years 1900–2099.
+# Separators between the basename and the date, and between date parts: `-`,
+# `_`, `.`, whitespace, or glued (no separator). Optional case-insensitive v/V
+# may sit before the date (after a separator, or glued: NAMEV2024.01.15).
 _YEAR = r"(?:19|20)\d{2}"
 _MONTH = r"(?:0[1-9]|1[0-2])"
 _DAY = r"(?:0[1-9]|[12]\d|3[01])"
-_DATE_SEP = r"[-_.]"
-_OPTIONAL_V = r"[vV]?"
+_SEP = r"[-_.\s]"
+_LEAD = rf"(?:{_SEP}+[vV]?|[vV])?"  # sep(+optional v), glued V, or glued date
+_YMD = rf"{_YEAR}{_SEP}+{_MONTH}{_SEP}+{_DAY}"
+_MDY = rf"{_MONTH}{_SEP}+{_DAY}{_SEP}+{_YEAR}"
+_COMPACT = rf"{_YEAR}{_MONTH}{_DAY}"
 _TRAILING_ACL_DATE = re.compile(
-    rf"(?:"
-    rf"{_DATE_SEP}{_OPTIONAL_V}{_YEAR}{_DATE_SEP}{_MONTH}{_DATE_SEP}{_DAY}"
-    rf"|{_DATE_SEP}{_OPTIONAL_V}{_MONTH}{_DATE_SEP}{_DAY}{_DATE_SEP}{_YEAR}"
-    rf"|{_DATE_SEP}{_OPTIONAL_V}{_YEAR}{_MONTH}{_DAY}"
-    rf")$"
+    rf"(?:{_LEAD}(?:{_YMD}|{_MDY}|{_COMPACT}))$"
 )
 
 
@@ -187,14 +188,19 @@ def strip_trailing_acl_date(name):
     """
     ACL name with a trailing date suffix removed, if present.
 
-    Only the end of the name is considered, after `-`, `_` or `.`: YYYY-MM-DD
-    (and `_` / `.` separators), YYYYMMDD, or MM-DD-YYYY (and `_` / `.`
-    separators). An optional `v`/`V` may sit between the separator and the date
-    (`NAME-v2024-01-15` or `NAME-2024-01-15`). Years 1900–2099; months 01–12;
-    days 01–31. Mid-name dates and incomplete suffixes are left alone. Template
-    names are not passed here.
+    Only the end of the name is considered. Separators between the basename and
+    the date, and between date parts, may be `-`, `_`, `.`, whitespace, or
+    absent (glued). An optional case-insensitive `v`/`V` may precede the date
+    (`NAME-v2024-01-15`, `NAME V2024.01.15`, `NAMEV2024.01.15`, `NAME2024.01.15`,
+    `NAME20240115`). Date shapes: YYYY-MM-DD, MM-DD-YYYY, or YYYYMMDD.
+
+    Years 1900–2099; months 01–12; days 01–31. Mid-name dates, incomplete
+    suffixes, and a name that is only a date are left alone. Template names are
+    not passed here.
     """
-    return _TRAILING_ACL_DATE.sub("", str(name or ""))
+    text = str(name or "")
+    stripped = _TRAILING_ACL_DATE.sub("", text)
+    return stripped if stripped else text
 
 
 def _named_acl_header(line):
