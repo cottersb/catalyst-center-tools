@@ -27,6 +27,7 @@ cct-update-buildings = "update_buildings:main"
 cct-get-token = "get_token:main"
 cct-settings-audit = "settings_audit:main"
 cct-site-audit = "site_audit:main"
+cct-cleanup-reports = "cleanup_reports:main"
 
 [tool.setuptools]
 py-modules = [
@@ -47,6 +48,7 @@ py-modules = [
     "catalyst_versions",
     "check_cdp_isis",
     "check_redundancy",
+    "cleanup_reports",
     "config",
     "csv_util",
     "device_power",
