@@ -74,20 +74,22 @@ def test_display_name_falls_back_to_the_name():
 # --- naming standards -----------------------------------------------------------------
 
 
-def test_default_rule_flags_a_name_with_the_site_code_and_suggests_a_name():
-    found = rules.check_name("ABCD-Access-Base", CODE, rules.DEFAULT_NAMING_RULES)
+def test_default_rule_does_not_flag_a_name_with_the_site_code():
+    assert rules.describe_naming_rules(rules.DEFAULT_NAMING_RULES)[0][2] == "ignore"
+    assert rules.check_name("ABCD-Access-Base", CODE, rules.DEFAULT_NAMING_RULES) == []
+    assert rules.check_name("Access-Base", CODE, rules.DEFAULT_NAMING_RULES) == []
+
+
+def test_naming_rule_can_be_switched_on_by_config():
+    updated = rules.apply_naming_overrides({"site_code_in_name": "forbid"})
+    found = rules.check_name("ABCD-Access-Base", CODE, updated)
     assert len(found) == 1
     rule, violation = found[0]
     assert rule.key == "site_code_in_name"
     assert "ABCD" in violation.message
     assert violation.suggestion == "Access-Base"
-    assert rules.check_name("Access-Base", CODE, rules.DEFAULT_NAMING_RULES) == []
-
-
-def test_naming_rule_can_be_switched_off_by_config():
-    updated = rules.apply_naming_overrides({"site_code_in_name": "ignore"})
-    assert rules.check_name("ABCD-Access", CODE, updated) == []
-    assert rules.describe_naming_rules(updated)[0][2] == "ignore"
+    assert rules.describe_naming_rules(updated)[0][2] == "forbid"
+    assert rules.check_name("ABCD-Access", CODE, rules.DEFAULT_NAMING_RULES) == []
 
 
 @pytest.mark.parametrize("overrides,message", [
@@ -322,4 +324,4 @@ def test_example_config_template_keys_are_valid():
     cfg = audit_rules.load_config("audit.example.json")
     assert cfg["template_projects"] == ["Example Project"]
     naming = rules.apply_naming_overrides(cfg["template_naming"])
-    assert {r.key: r.mode for r in naming} == {"site_code_in_name": "forbid"}
+    assert {r.key: r.mode for r in naming} == {"site_code_in_name": "ignore"}

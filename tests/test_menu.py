@@ -667,11 +667,6 @@ def test_audit_advanced_can_only_list_what_is_checked(tmp_path):
     assert audit_args(calls[0][1]).list_settings
 
     calls.clear()
-    run_menu([COMPARE, "3", "", "y", "", "", "", QUIT], runner)
-    assert calls == [("settings_audit", ["--list-naming-rules"])]
-    assert audit_args(calls[0][1]).list_naming_rules
-
-    calls.clear()
     run_menu([SITES_AUDIT, "3", "y", "", "", "", QUIT], runner)
     assert calls == [("site_audit", ["--list-settings"])]
     assert site_args(calls[0][1]).list_settings
