@@ -200,6 +200,80 @@ def test_extra_acl_patterns_start_an_acl_like_block():
     assert mask.reduce_acls(text) == text
 
 
+@pytest.mark.parametrize("name,expected", [
+    ("MGMT-2024-01-15", "MGMT"),
+    ("MGMT_2024_01_15", "MGMT"),
+    ("MGMT.2024.01.15", "MGMT"),
+    ("MGMT-20240115", "MGMT"),
+    ("MGMT_20240115", "MGMT"),
+    ("MGMT-01-15-2024", "MGMT"),
+    ("MGMT_01_15_2024", "MGMT"),
+    ("FILTER.12.31.1999", "FILTER"),
+    ("A-2099-12-31", "A"),
+    ("MGMT", "MGMT"),
+    ("MGMT-2024", "MGMT-2024"),
+    ("MGMT-202401", "MGMT-202401"),
+    ("MGMT-2024-01-15-EXTRA", "MGMT-2024-01-15-EXTRA"),
+    ("2024-01-15", "2024-01-15"),
+    ("MGMT-1899-01-15", "MGMT-1899-01-15"),
+    ("MGMT-2100-01-15", "MGMT-2100-01-15"),
+    ("MGMT-13-15-2024", "MGMT-13-15-2024"),
+    ("MGMT-01-32-2024", "MGMT-01-32-2024"),
+])
+def test_strip_trailing_acl_date(name, expected):
+    assert mask.strip_trailing_acl_date(name) == expected
+
+
+def test_named_acl_headers_drop_trailing_dates():
+    text = "\n".join([
+        "ip access-list extended MGMT-2024-06-01", " permit tcp any any eq 22",
+        "ipv6 access-list V6_20240601", " permit ipv6 any any",
+        "mac access-list extended M.01.15.2024", " permit any any",
+    ])
+    assert mask.reduce_acls(text).split("\n") == [
+        "ip access-list extended MGMT", f" {PRESENT}",
+        "ipv6 access-list V6", f" {PRESENT}",
+        "mac access-list extended M", f" {PRESENT}",
+    ]
+
+
+def test_extra_acl_pattern_headers_keep_trailing_dates():
+    extra = mask.compile_patterns([r"^object-group network \S+$"])
+    text = "object-group network SERVERS-2024-01-15\n permit host 192.0.2.1\nhostname x"
+    assert mask.reduce_acls(text, extra).split("\n") == [
+        "object-group network SERVERS-2024-01-15", f" {PRESENT}", "hostname x",
+    ]
+
+
+def test_acls_that_differ_only_by_a_trailing_date_are_not_a_difference():
+    left = "hostname ABCD-sw\nip access-list extended MGMT-2024-01-15\n permit ip 10.1.1.0 0.0.0.255 any\n"
+    right = "hostname EFGH-sw\nip access-list extended MGMT-2025-03-01\n permit tcp host 192.0.2.7 any eq 22\n"
+    assert compare(left, right)[2] == []
+    compact = "hostname EFGH-sw\nip access-list extended MGMT_20250301\n deny ip any any\n"
+    assert compare(left, compact)[2] == []
+
+
+def test_a_different_acl_base_name_is_still_a_difference():
+    left = "hostname ABCD-sw\nip access-list extended MGMT-2024-01-15\n permit ip any any\n"
+    right = "hostname EFGH-sw\nip access-list extended OTHER-2024-01-15\n permit ip any any\n"
+    assert [d.aspect for d in compare(left, right)[2]] == ["body"]
+
+
+def test_empty_vs_present_still_differs_when_dates_differ():
+    left = "hostname ABCD-sw\nip access-list extended MGMT-2024-01-15\n permit ip any any\n"
+    right = "hostname EFGH-sw\nip access-list extended MGMT-2025-03-01\n remark only\n"
+    (diff,) = compare(left, right)[2]
+    assert diff.aspect == "body"
+    assert f"- {PRESENT}" in diff.diff and f"+ {EMPTY}" in diff.diff
+
+
+def test_template_match_keys_keep_trailing_dates():
+    """Trailing-date stripping is for ACL names in bodies only, not template names."""
+    assert rules.match_key("Core-2024-01-15", "ABCD") == "core-2024-01-15"
+    assert rules.match_key("Core-2025-03-01", "EFGH") == "core-2025-03-01"
+    assert rules.match_key("Core-2024-01-15", "ABCD") != rules.match_key("Core-2025-03-01", "EFGH")
+
+
 # --- comparison -------------------------------------------------------------------------
 
 
@@ -370,6 +444,7 @@ def test_defaults_are_on_and_described():
     rows = {name: (value, text) for name, value, text in rules.describe_ignore_rules(rules.DEFAULT_IGNORE)}
     assert rows["acl_entries"][0] == "on" and rows["secrets"][0] == "on"
     assert PRESENT in rows["acl_entries"][1] and TOKEN in rows["secrets"][1]
+    assert "trailing date" in rows["acl_entries"][1]
     off = rules.apply_ignore_overrides({"acl_entries": False, "secrets": False})
     assert "ACL entries (off)" in off.describe() and "secret values (off)" in off.describe()
     assert {n: v for n, v, _ in rules.describe_ignore_rules(off)}["secrets"] == "off"
@@ -421,6 +496,31 @@ def test_acl_entries_and_secret_values_are_no_findings(pair):
     assert result.problems() == [] and result.diffs == []
     assert result.cells[("core", "EFGH")].content == SAME
     assert not result.has_findings
+
+
+def test_dated_acl_names_across_controllers_are_no_findings(pair):
+    servers, _ = pair
+    servers["ABCD"].add(
+        "Core",
+        "hostname ABCD-sw\nip access-list extended MGMT-2024-01-15\n permit ip 10.1.1.0 0.0.0.255 any\n",
+    )
+    servers["EFGH"].add(
+        "Core",
+        "hostname EFGH-sw\nip access-list extended MGMT_20250301\n permit tcp host 192.0.2.7 any eq 22\n",
+    )
+    result = audit(pair)
+    assert result.problems() == [] and result.diffs == []
+    assert result.cells[("core", "EFGH")].content == SAME
+
+
+def test_template_names_with_dates_stay_missing_and_extra(pair):
+    servers, _ = pair
+    servers["ABCD"].add("Core-2024-01-15", "hostname ABCD-sw\n")
+    servers["EFGH"].add("Core-2025-03-01", "hostname EFGH-sw\n")
+    result = audit(pair)
+    assert result.cells[("core-2024-01-15", "EFGH")].status == "MISSING"
+    assert result.cells[("core-2025-03-01", "EFGH")].status == "EXTRA"
+    assert {f.kind for f in result.problems()} >= {"missing", "extra"}
 
 
 def test_a_missing_or_empty_acl_and_a_missing_secret_are_findings(pair):
