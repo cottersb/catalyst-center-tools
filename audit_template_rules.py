@@ -285,8 +285,8 @@ def describe_ignore_rules(ignore):
         "The entries (permit, deny, evaluate, dynamic and remark lines) of access lists in template bodies are "
         f"not compared: each ACL is reduced to its header and {audit_template_mask.ACL_PRESENT} or "
         f"{audit_template_mask.ACL_EMPTY}. A trailing date on a named ACL (YYYY-MM-DD, YYYYMMDD, "
-        "MM-DD-YYYY and separator variants, optional leading v/V) is stripped so dated names still "
-        "match. A missing or empty "
+        "MM-DD-YYYY with `-`/`_`/`.` separators; optional v/V after a separator, or glued V then "
+        "VYYYY.MM.DD) is stripped so dated names still match. A missing or empty "
         "ACL is a difference; different entries are not. Covers ip, ipv6 and mac access-list blocks and "
         "numbered access-list N lines.",
     ))
