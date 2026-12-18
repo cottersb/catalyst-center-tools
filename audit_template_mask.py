@@ -99,6 +99,21 @@ _ACE = re.compile(r"(?i)^\s*(?:\d+\s+)?(?:permit|deny|evaluate|dynamic)\b")
 _REMARK = re.compile(r"(?i)^\s*(?:\d+\s+)?remark\b")
 _DIRECTIVE = re.compile(r"^\s*#")
 
+# Trailing date on an ACL name only (not template names): after - _ or ., years 1900–2099.
+# An optional v/V may precede the date (MGMT-v2024-01-15 or MGMT-2024-01-15).
+_YEAR = r"(?:19|20)\d{2}"
+_MONTH = r"(?:0[1-9]|1[0-2])"
+_DAY = r"(?:0[1-9]|[12]\d|3[01])"
+_DATE_SEP = r"[-_.]"
+_OPTIONAL_V = r"[vV]?"
+_TRAILING_ACL_DATE = re.compile(
+    rf"(?:"
+    rf"{_DATE_SEP}{_OPTIONAL_V}{_YEAR}{_DATE_SEP}{_MONTH}{_DATE_SEP}{_DAY}"
+    rf"|{_DATE_SEP}{_OPTIONAL_V}{_MONTH}{_DATE_SEP}{_DAY}{_DATE_SEP}{_YEAR}"
+    rf"|{_DATE_SEP}{_OPTIONAL_V}{_YEAR}{_MONTH}{_DAY}"
+    rf")$"
+)
+
 
 def compile_patterns(patterns):
     return tuple(re.compile(pattern, re.IGNORECASE) for pattern in patterns)
@@ -168,11 +183,37 @@ def mask_secrets(text, extra_patterns=()):
 # --- ACLs ---------------------------------------------------------------------
 
 
+def strip_trailing_acl_date(name):
+    """
+    ACL name with a trailing date suffix removed, if present.
+
+    Only the end of the name is considered, after `-`, `_` or `.`: YYYY-MM-DD
+    (and `_` / `.` separators), YYYYMMDD, or MM-DD-YYYY (and `_` / `.`
+    separators). An optional `v`/`V` may sit between the separator and the date
+    (`NAME-v2024-01-15` or `NAME-2024-01-15`). Years 1900–2099; months 01–12;
+    days 01–31. Mid-name dates and incomplete suffixes are left alone. Template
+    names are not passed here.
+    """
+    return _TRAILING_ACL_DATE.sub("", str(name or ""))
+
+
+def _named_acl_header(line):
+    """Header line for a named access-list with any trailing date on the name stripped."""
+    match = _ACL_NAMED.match(line)
+    if not match or match.group("name").lower() in ACL_RESERVED_NAMES:
+        return None
+    name = match.group("name")
+    stripped = strip_trailing_acl_date(name)
+    if stripped == name:
+        return line
+    return line[:match.start("name")] + stripped + line[match.end("name"):]
+
+
 def _acl_header(line, extra_patterns):
     """The header text of a named ACL (or ACL-like block) that starts at this line, else None."""
-    match = _ACL_NAMED.match(line)
-    if match and match.group("name").lower() not in ACL_RESERVED_NAMES:
-        return line
+    named = _named_acl_header(line)
+    if named is not None:
+        return named
     if line.strip() and any(pattern.search(line) for pattern in extra_patterns):
         return line
     return None
@@ -190,12 +231,15 @@ def reduce_acls(text, extra_patterns=()):
     Text with every ACL reduced to its header and a presence line.
 
     A named ACL (ip/ipv6/mac access-list [standard|extended|role-based] NAME) keeps
-    its header line followed by ACL_PRESENT or ACL_EMPTY; its permit, deny,
-    evaluate, dynamic and remark lines are dropped, as are its sequence numbers.
-    Other lines inside the block (a statistics line, a Velocity directive) stay
-    and blank lines inside it are dropped. Numbered ACLs (access-list N ...)
-    become one line "access-list N" plus the presence token at the place of the
-    first entry.
+    its header line followed by ACL_PRESENT or ACL_EMPTY; a trailing date on the
+    name (YYYY-MM-DD, YYYYMMDD, MM-DD-YYYY and separator variants, with an
+    optional leading v/V) is stripped so periodically dated ACL names still
+    match. Its permit, deny, evaluate, dynamic and remark lines are dropped, as
+    are its sequence numbers. Other lines inside the block (a statistics line, a
+    Velocity directive) stay and blank lines inside it are dropped. Numbered
+    ACLs (access-list N ...) become one line "access-list N" plus the presence
+    token at the place of the first entry. Extra acl_patterns headers are not
+    date-stripped.
     """
     lines = str(text or "").split("\n")
     numbered = {}
