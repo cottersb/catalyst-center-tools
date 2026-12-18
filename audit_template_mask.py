@@ -100,23 +100,19 @@ _REMARK = re.compile(r"(?i)^\s*(?:\d+\s+)?remark\b")
 _DIRECTIVE = re.compile(r"^\s*#")
 
 # Trailing date on an ACL name only (not template names): years 1900–2099.
-# After - _ or ., optional v/V then the date (MGMT-v2024-01-15 or MGMT-2024.01.15).
-# Or a glued case-insensitive V then the date (MGMTV2024.01.15 / VYYYY.MM.DD).
+# Separators between the basename and the date, and between date parts: `-`,
+# `_`, `.`, whitespace, or glued (no separator). Optional case-insensitive v/V
+# may sit before the date (after a separator, or glued: NAMEV2024.01.15).
 _YEAR = r"(?:19|20)\d{2}"
 _MONTH = r"(?:0[1-9]|1[0-2])"
 _DAY = r"(?:0[1-9]|[12]\d|3[01])"
-_DATE_SEP = r"[-_.]"
-_OPTIONAL_V = r"[vV]?"
-_GLUED_V = r"[vV]"
+_SEP = r"[-_.\s]"
+_LEAD = rf"(?:{_SEP}+[vV]?|[vV])?"  # sep(+optional v), glued V, or glued date
+_YMD = rf"{_YEAR}{_SEP}+{_MONTH}{_SEP}+{_DAY}"
+_MDY = rf"{_MONTH}{_SEP}+{_DAY}{_SEP}+{_YEAR}"
+_COMPACT = rf"{_YEAR}{_MONTH}{_DAY}"
 _TRAILING_ACL_DATE = re.compile(
-    rf"(?:"
-    rf"{_DATE_SEP}{_OPTIONAL_V}{_YEAR}{_DATE_SEP}{_MONTH}{_DATE_SEP}{_DAY}"
-    rf"|{_DATE_SEP}{_OPTIONAL_V}{_MONTH}{_DATE_SEP}{_DAY}{_DATE_SEP}{_YEAR}"
-    rf"|{_DATE_SEP}{_OPTIONAL_V}{_YEAR}{_MONTH}{_DAY}"
-    rf"|{_GLUED_V}{_YEAR}{_DATE_SEP}{_MONTH}{_DATE_SEP}{_DAY}"
-    rf"|{_GLUED_V}{_MONTH}{_DATE_SEP}{_DAY}{_DATE_SEP}{_YEAR}"
-    rf"|{_GLUED_V}{_YEAR}{_MONTH}{_DAY}"
-    rf")$"
+    rf"(?:{_LEAD}(?:{_YMD}|{_MDY}|{_COMPACT}))$"
 )
 
 
@@ -192,13 +188,11 @@ def strip_trailing_acl_date(name):
     """
     ACL name with a trailing date suffix removed, if present.
 
-    Only the end of the name is considered. Forms:
-
-    - After `-`, `_` or `.`, optional `v`/`V`, then YYYY-MM-DD / YYYYMMDD /
-      MM-DD-YYYY (date parts may use `-`, `_` or `.`): `NAME-v2024-01-15`,
-      `NAME.2024.01.15`.
-    - Glued case-insensitive `V` then the same date shapes (no separator before
-      the V): `NAMEV2024.01.15` (`VYYYY.MM.DD`).
+    Only the end of the name is considered. Separators between the basename and
+    the date, and between date parts, may be `-`, `_`, `.`, whitespace, or
+    absent (glued). An optional case-insensitive `v`/`V` may precede the date
+    (`NAME-v2024-01-15`, `NAME V2024.01.15`, `NAMEV2024.01.15`, `NAME2024.01.15`,
+    `NAME20240115`). Date shapes: YYYY-MM-DD, MM-DD-YYYY, or YYYYMMDD.
 
     Years 1900–2099; months 01–12; days 01–31. Mid-name dates, incomplete
     suffixes, and a name that is only a date are left alone. Template names are
