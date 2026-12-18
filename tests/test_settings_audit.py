@@ -281,7 +281,11 @@ def test_site_list_pagination(monkeypatch, make_fleet):
     fleet, controller = standard_fleet(make_fleet, "3.1.6")
     monkeypatch.setattr(catalyst_endpoints, "PAGE_LIMIT", 2)
     result = audit(controller)
-    offsets = [c[1]["offset"] for c in fleet.calls if c[0] == "/dna/intent/api/v1/site"]
+    offsets = [
+        c[1]["offset"]
+        for c in fleet.calls
+        if c[0] in ("/dna/intent/api/v1/site", "/dna/intent/api/v1/sites")
+    ]
     assert offsets == [1, 3, 5]
     assert len(result.sites) == len(SITES)
 

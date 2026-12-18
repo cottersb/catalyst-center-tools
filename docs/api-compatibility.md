@@ -47,6 +47,7 @@ Not verified without a live controller:
 | Command runner (`command_runner_read`) | `POST /dna/intent/api/v1/network-device-poller/cli/read-request` | yes | = | = | = | Body: `commands`, `deviceUuids`; returns `response.taskId` |
 | Site list (`sites`) | `GET /dna/intent/api/v1/site` | yes | = | = | = | `type`, `name`, `siteId`, `offset`, `limit` |
 | Site list, alternate | `GET /dna/intent/api/v1/sites` | yes | = | = | = | `type`, `nameHierarchy`; names and ids only. `limit` max 500 stated for 2.3.7.9 and 3.1.6 |
+| Site list for settings (`sites_for_settings`) | `GET /dna/intent/api/v1/sites` then `/site` | yes | = | = | = | Settings audits prefer `/sites` because Network Settings docs take the site id from that list |
 | Site update (`site_update`) | `PUT /dna/intent/api/v1/site/{siteId}` | yes | = | = | = | Body `{type, site.building{...}}` |
 | Building read/update | `GET`/`PUT /dna/intent/api/v2/buildings/{id}` | yes | = | = | = | Flat body with `parentId`. On 3.2.3 `country` is an enumerated name list |
 | Task (`task`) | `GET /dna/intent/api/v1/task/{taskId}` | yes | = | yes | yes | 3.2.3 SDK text marks it sunset since 2.3.7.6 in favour of `tasks/{id}`; the 3.1.6 text does not |
@@ -88,9 +89,11 @@ Other differences found in the same comparison, not used by the tools:
 
 `settings_audit.py` and `site_audit.py` (`cct-settings-audit` and `cct-site-audit`, see the README) read the endpoints above through
 `call_variants`, once per site and endpoint, with the query `_inherited=true` so
-settings inherited from a parent site are returned. Rules, response paths and
-their default classification are in `audit_rules.py`; the body helpers are in
-`catalyst_shapes.py` (`setting_value`, `inherited_from`).
+settings inherited from a parent site are returned. Site ids for those calls
+come from `sites_for_settings` (GET `/sites` first, then `/site`), matching the
+Network Settings documentation that the path id is the `id` from `/sites`.
+Rules, response paths and their default classification are in `audit_rules.py`;
+the body helpers are in `catalyst_shapes.py` (`setting_value`, `inherited_from`).
 
 Release behaviour:
 
@@ -126,12 +129,13 @@ paged site list; nothing below it is read). Cross-release handling:
   difference (match). Releases are compared as numbers, so 2.3.7.9 and
   2.3.7.11 count as different.
 - A differing value is always a failure.
-- `site_telemetry_settings` uses the same path on every tested release. Some
-  controllers answer HTTP 500 with `NCND00050` (platform internal error) for
-  that call. The audit retries once without `_inherited`; if NCND00050 remains,
-  the telemetry cells are `N/A` with a note (not `ERROR`), so a failed baseline
-  read does not mark peers on other releases as `baseline value unavailable`.
-  Other HTTP errors on telemetry still become `ERROR`.
+- `site_telemetry_settings` uses the same path on every tested release; there is
+  no documented alternate. Some controllers answer HTTP 500 with `NCND00050`
+  (platform internal error). After confirming the site id came from `/sites`,
+  the audit retries with `_inherited=false` then with no query; if NCND00050
+  remains, the telemetry cells are `N/A` with a note (not `ERROR`), so a failed
+  baseline read does not mark peers as `baseline value unavailable`. Other HTTP
+  errors on telemetry still become `ERROR`.
 
 Not verified without a live controller:
 

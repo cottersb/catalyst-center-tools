@@ -88,7 +88,8 @@ def parse_building(site):
     }
 
 
-def get_sites(token, site_type=None, name=None, site_id=None, controller=None):
+def get_sites(token, site_type=None, name=None, site_id=None, controller=None,
+              for_settings=False):
     """
     List sites with optional filters (paginated).
 
@@ -97,6 +98,9 @@ def get_sites(token, site_type=None, name=None, site_id=None, controller=None):
         site_type: area | building | floor
         name: site name hierarchy (e.g. Global/Region/Site)
         site_id: specific site UUID
+        for_settings: when True, prefer GET /sites (the id source documented for
+            Network Settings paths such as telemetrySettings), then fall back to
+            GET /site
 
     Returns:
         list[dict]: raw site objects from the API
@@ -106,12 +110,13 @@ def get_sites(token, site_type=None, name=None, site_id=None, controller=None):
     offset = 1
     limit = catalyst_endpoints.PAGE_LIMIT
     sites = []
+    operation = "sites_for_settings" if for_settings else "sites"
 
     while True:
         try:
             response, variant = catalyst_endpoints.call_variants(
                 controller,
-                "sites",
+                operation,
                 lambda url, variant: requests.get(
                     url,
                     headers=headers,
