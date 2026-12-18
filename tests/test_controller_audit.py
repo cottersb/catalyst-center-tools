@@ -137,7 +137,7 @@ def test_location_server_is_na_where_the_release_lacks_it(
     assert base.status == (PASS if served_base else NA)
     assert other.status == (PASS if served_other and served_base else NA)
     if served_other and not served_base:
-        assert "baseline release does not serve" in other.reason
+        assert "baseline does not provide it" in other.reason
     assert not [c for c in result.problems() if c.key == "location_server"]
 
 
@@ -268,6 +268,66 @@ def test_failing_endpoint_is_one_error_cell(world):
     assert cell(result, "controller_b", "dns.servers").reason == "HTTP 500: boom"
     assert cell(result, "controller_b", "ntp.servers").status == PASS
     assert cell(result, "controller_b", "telemetry.wireless").status == PASS
+
+
+_NCND00050 = {"message": "NCND00050: An Internal error occurred while processing the request"}
+
+
+def test_telemetry_ncnd00050_is_na_not_error(world):
+    """Direct NCND00050 on telemetry (any release) softens to N/A, not ERROR."""
+    add, _controllers, deployments = world
+    add("controller_a", "3.1.6")
+    add("controller_b", "2.3.7.9")
+    deployments["controller_b"].overrides[("gid-controller_b", "site_telemetry_settings")] = Reply(
+        _NCND00050, 500
+    )
+    result = compare(world)
+    wired = cell(result, "controller_b", "telemetry.wired_data_collection")
+    assert wired.status == NA
+    assert "NCND00050" in wired.reason
+    assert cell(result, "controller_b", "ntp.servers").status == PASS
+    assert not [c for c in result.problems() if c.key.startswith("telemetry.")]
+
+
+def test_telemetry_ncnd00050_on_baseline_does_not_error_peers(world):
+    """
+    Baseline telemetry NCND00050 must not cascade ERROR to peers on other releases.
+
+    Matches the report pattern: direct 500 on one controller, baseline-unavailable
+    wording on a peer such as 3.2.3 when the baseline read failed.
+    """
+    add, _controllers, deployments = world
+    add("controller_a", "2.3.7.9")
+    add("controller_b", "3.2.3")
+    add("controller_c", "3.1.6")
+    deployments["controller_a"].overrides[("gid-controller_a", "site_telemetry_settings")] = Reply(
+        _NCND00050, 500
+    )
+    result = compare(world)
+    for name in ("controller_a", "controller_b", "controller_c"):
+        cell_ = cell(result, name, "telemetry.wireless")
+        assert cell_.status == NA, (name, cell_.status, cell_.reason)
+        assert "NCND00050" in cell_.reason or "baseline does not provide it" in cell_.reason
+    assert cell(result, "controller_b", "ntp.servers").status == PASS
+    assert cell(result, "controller_c", "banner").status == PASS
+    assert not [c for c in result.problems() if c.key.startswith("telemetry.")]
+
+
+def test_telemetry_ncnd00050_retries_without_inherited(world):
+    """If `_inherited=true` triggers NCND00050, a bare GET that succeeds is used."""
+    add, _controllers, deployments = world
+    add("controller_a", "3.1.6")
+    add("controller_b", "3.2.3")
+    original = deployments["controller_b"].settings["gid-controller_b"]["site_telemetry_settings"]
+    replies = [Reply(_NCND00050, 500)]
+
+    def flaky():
+        return replies.pop(0) if replies else Reply(original)
+
+    deployments["controller_b"].overrides[("gid-controller_b", "site_telemetry_settings")] = flaky
+    result = compare(world)
+    assert cell(result, "controller_b", "telemetry.wireless").status == PASS
+    assert result.problems() == []
 
 
 def test_global_site_missing_is_an_error(world):
