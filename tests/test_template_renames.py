@@ -66,7 +66,22 @@ def test_different_templates_are_not_similar(first, second):
 def test_every_site_code_of_the_run_is_ignored_not_only_the_own_one():
     assert rules.name_tokens("ABCD-Core-EFGH", ["ABCD", "EFGH"]) == ["core"]
     score, reason = rules.name_similarity("Core", "ABCD-Core", ["ABCD", "EFGH"])
-    assert (score, reason) == (1.0, "same name once every site code is removed")
+    assert (score, reason) == (1.0, "same name once site codes and trailing dates are removed")
+
+
+@pytest.mark.parametrize("first,second", [
+    ("ACL - NTP", "ACL - NTP - V2024.01.15"),
+    ("ACL - NTP", "ACL - NTP - V2025.12.31"),
+    ("ACL-NTP", "ACL-NTP-V2024.01.15"),
+    ("ACL-NTP", "ACL-NTP-V20240115"),
+    ("MGMT", "MGMT-2024-01-15"),
+    ("FILTER - MGMT", "FILTER - MGMT - 01.15.2024"),
+])
+def test_trailing_date_on_a_name_is_ignored_for_similarity(first, second):
+    score, reason = rules.name_similarity(first, second, ["ABCD", "EFGH"])
+    assert score == 1.0
+    assert reason == "same name once site codes and trailing dates are removed"
+    assert rules.name_tokens(first, []) == rules.name_tokens(second, [])
 
 
 # --- pairing in an audit ------------------------------------------------------------------
@@ -107,8 +122,26 @@ def test_another_controllers_code_in_a_name_is_still_paired(servers):
     servers["EFGH"].add("ABCD-Core", body("EFGH", "two\r\n"))
     result = audit(servers)
     assert pairs(result) == [
-        ("EFGH", "Core", "ABCD-Core", "medium", "same name once every site code is removed"),
+        ("EFGH", "Core", "ABCD-Core", "medium", "same name once site codes and trailing dates are removed"),
     ]
+
+
+def test_trailing_version_suffix_is_a_medium_confidence_rename(servers):
+    """Baseline ACL - NTP pairs with peer ACL - NTP - VYYYY.MM.DD as a possible rename."""
+    servers["ABCD"].add("ACL - NTP", body("ABCD", "one\r\n"))
+    servers["EFGH"].add("ACL - NTP - V2024.01.15", body("EFGH", "two\r\n"))
+    result = audit(servers)
+    assert pairs(result) == [
+        (
+            "EFGH", "ACL - NTP", "ACL - NTP - V2024.01.15", "medium",
+            "same name once site codes and trailing dates are removed",
+        ),
+    ]
+    assert result.cells[("acl-ntp", "EFGH")].status == MISSING
+    assert result.cells[("acl-ntp-v2024-01-15", "EFGH")].status == EXTRA
+    details = {f.kind: f.detail for f in result.problems()}
+    assert "possible rename: 'ACL - NTP - V2024.01.15'" in details["missing"]
+    assert "possible rename of 'ACL - NTP'" in details["extra"]
 
 
 def test_dissimilar_or_numbered_templates_stay_unpaired(servers):

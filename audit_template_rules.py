@@ -111,26 +111,33 @@ RENAME_RATIO = 0.85  # conservative: pairs only names that are nearly the same
 
 
 def name_tokens(name, codes):
-    """Lowercase words of a template name once every known site code is removed."""
+    """
+    Lowercase words of a template name once every known site code and a trailing
+    date/version suffix are removed (same trailing-date shapes as ACL names).
+    """
     text = str(name or "")
     for code in codes:
         text = strip_site_code(text, code)
+    text = audit_template_mask.strip_trailing_acl_date(text)
     return [part for part in _SPLIT.split(text.casefold()) if part]
 
 
 def name_similarity(first, second, codes):
     """
-    (score 0..1, reason) for two template names, ignoring every site code in `codes`.
+    (score 0..1, reason) for two template names, ignoring every site code in
+    `codes` and a trailing date/version suffix (VYYYY.MM.DD and related shapes).
 
-    1.0 when the words are the same once the codes are removed (or the same words
-    in another order); otherwise the similarity ratio of the remaining words. Names
-    whose numbers differ (vlan-10 and vlan-20) never count as similar.
+    1.0 when the words are the same once those are removed (or the same words
+    in another order); otherwise the similarity ratio of the remaining words.
+    Names whose remaining numbers differ (vlan-10 and vlan-20) never count as
+    similar. Match keys still keep trailing dates so dated names stay missing
+    or extra; this only affects possible-rename pairing.
     """
     left, right = name_tokens(first, codes), name_tokens(second, codes)
     if not left or not right:
         return 0.0, ""
     if left == right:
-        return 1.0, "same name once every site code is removed"
+        return 1.0, "same name once site codes and trailing dates are removed"
     if sorted(left) == sorted(right):
         return 1.0, "same words in another order"
     joined_left, joined_right = " ".join(left), " ".join(right)

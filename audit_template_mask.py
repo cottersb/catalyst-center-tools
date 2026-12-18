@@ -91,8 +91,11 @@ ACL_RESERVED_NAMES = frozenset({
     "standard", "extended", "role-based", "resequence", "log", "log-update", "logging",
     "hardware", "persistent", "fragments", "match-local-traffic", "dynamic",
 })
+# Name is the rest of the line (may include spaces: "ACL - NTP"). Reserved
+# command keywords (resequence, hardware, ...) are rejected in _named_acl_header
+# by the first token, so "ip access-list resequence NAME ..." is not an ACL.
 _ACL_NAMED = re.compile(
-    r"(?i)^(?:ip|ipv6|mac)\s+access-list\s+(?:(?:standard|extended|role-based)\s+)?(?P<name>\S+)\s*$"
+    r"(?i)^(?:ip|ipv6|mac)\s+access-list\s+(?:(?:standard|extended|role-based)\s+)?(?P<name>.+?)\s*$"
 )
 _ACL_NUMBERED = re.compile(r"(?i)^access-list\s+(?P<number>\d+)\s+(?P<rest>\S.*)$")
 _ACE = re.compile(r"(?i)^\s*(?:\d+\s+)?(?:permit|deny|evaluate|dynamic)\b")
@@ -206,9 +209,12 @@ def strip_trailing_acl_date(name):
 def _named_acl_header(line):
     """Header line for a named access-list with any trailing date on the name stripped."""
     match = _ACL_NAMED.match(line)
-    if not match or match.group("name").lower() in ACL_RESERVED_NAMES:
+    if not match:
         return None
     name = match.group("name")
+    first = name.split(None, 1)[0].lower()
+    if first in ACL_RESERVED_NAMES:
+        return None
     stripped = strip_trailing_acl_date(name)
     if stripped == name:
         return line
@@ -237,15 +243,15 @@ def reduce_acls(text, extra_patterns=()):
     Text with every ACL reduced to its header and a presence line.
 
     A named ACL (ip/ipv6/mac access-list [standard|extended|role-based] NAME) keeps
-    its header line followed by ACL_PRESENT or ACL_EMPTY; a trailing date on the
-    name (YYYY-MM-DD, YYYYMMDD, MM-DD-YYYY and separator variants, with an
-    optional leading v/V) is stripped so periodically dated ACL names still
-    match. Its permit, deny, evaluate, dynamic and remark lines are dropped, as
-    are its sequence numbers. Other lines inside the block (a statistics line, a
-    Velocity directive) stay and blank lines inside it are dropped. Numbered
-    ACLs (access-list N ...) become one line "access-list N" plus the presence
-    token at the place of the first entry. Extra acl_patterns headers are not
-    date-stripped.
+    its header line followed by ACL_PRESENT or ACL_EMPTY; NAME may include spaces
+    (for example "ACL - NTP"). A trailing date on the name (YYYY-MM-DD, YYYYMMDD,
+    MM-DD-YYYY and separator variants, with an optional leading v/V) is stripped
+    so periodically dated ACL names still match. Its permit, deny, evaluate,
+    dynamic and remark lines are dropped, as are its sequence numbers. Other
+    lines inside the block (a statistics line, a Velocity directive) stay and
+    blank lines inside it are dropped. Numbered ACLs (access-list N ...) become
+    one line "access-list N" plus the presence token at the place of the first
+    entry. Extra acl_patterns headers are not date-stripped.
     """
     lines = str(text or "").split("\n")
     numbered = {}

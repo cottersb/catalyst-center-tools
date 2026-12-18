@@ -59,9 +59,9 @@ KEY_NOTE = (
 RENAME_NOTE = (
     "Possible renames: a template only the baseline has and a template only a controller has are "
     "listed as a possible rename when their normalized bodies are identical (high confidence) or "
-    "their names are the same words or nearly the same text once every site code of the run is "
-    "removed (medium). One to one only; a template with several candidates is left unpaired. "
-    "They stay counted as missing and extra."
+    "their names are the same words or nearly the same text once every site code of the run and a "
+    "trailing date/version suffix are removed (medium). One to one only; a template with several "
+    "candidates is left unpaired. They stay counted as missing and extra."
 )
 LEGEND = (
     (PRESENT, "the template exists in the project (and, on the baseline, is the reference)."),
