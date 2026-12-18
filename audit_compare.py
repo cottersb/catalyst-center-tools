@@ -72,7 +72,9 @@ def judge_across(rule, extracted, baseline, is_baseline, subject, version, basel
     if rule.mode == "match" and not rule.has_expected and not is_baseline and baseline is not None:
         if extracted.status in ("value", "empty"):
             if baseline.status == "na":
-                return _not_comparable(rule, subject, f"baseline release does not serve it: {baseline.reason}")
+                return _not_comparable(
+                    rule, subject, f"baseline does not provide it: {baseline.reason}"
+                )
             if (
                 not comparable
                 and baseline.status == "empty"

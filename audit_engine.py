@@ -205,6 +205,16 @@ class Observation:
     message: str = ""
 
 
+# Platform internal error some controllers return from telemetrySettings. Not a
+# missing path: the Intent API is documented on every tested release, but the
+# call can still fail. When the baseline hits this, peers on any release report
+# baseline-unavailable unless the failure is softened to N/A.
+_NCND00050 = "NCND00050"
+_TELEMETRY_NCND00050_NA = (
+    "telemetry settings unavailable (NCND00050 internal error on this controller)"
+)
+
+
 def _api_message(response):
     try:
         body = response.json()
@@ -222,6 +232,13 @@ def _api_message(response):
                 if isinstance(text, str) and text.strip():
                     return text.strip()[:160]
     return ""
+
+
+def _is_ncnd00050(observation):
+    """True when an error observation names the NCND00050 platform internal error."""
+    if observation is None or observation.status != "error":
+        return False
+    return _NCND00050.lower() in (observation.message or "").lower()
 
 
 def reply_problem(response):
@@ -272,11 +289,26 @@ def read(client, operation, params_for, *, missing_is_na=True, **path_params):
 
 
 def fetch_setting(client, operation, site_id):
-    """Read one per-site settings endpoint, inherited values included. Never raises."""
+    """
+    Read one per-site settings endpoint, inherited values included. Never raises.
+
+    For telemetry settings, some controllers answer NCND00050 (HTTP 500). The
+    call is retried without `_inherited`; a remaining NCND00050 is recorded as
+    N/A so match checks do not cascade ERROR to peers on other releases.
+    """
     observation, _variant = read(
         client, operation, lambda variant, offset: {"_inherited": "true"}, site_id=site_id
     )
-    return observation
+    if operation != "site_telemetry_settings" or not _is_ncnd00050(observation):
+        return observation
+    retry, _ = read(
+        client, operation, lambda variant, offset: {}, site_id=site_id
+    )
+    if retry.status == "ok":
+        return retry
+    if _is_ncnd00050(retry) or _is_ncnd00050(observation):
+        return Observation("na", message=_TELEMETRY_NCND00050_NA)
+    return retry
 
 
 # --- sites ----------------------------------------------------------------------

@@ -126,6 +126,12 @@ paged site list; nothing below it is read). Cross-release handling:
   difference (match). Releases are compared as numbers, so 2.3.7.9 and
   2.3.7.11 count as different.
 - A differing value is always a failure.
+- `site_telemetry_settings` uses the same path on every tested release. Some
+  controllers answer HTTP 500 with `NCND00050` (platform internal error) for
+  that call. The audit retries once without `_inherited`; if NCND00050 remains,
+  the telemetry cells are `N/A` with a note (not `ERROR`), so a failed baseline
+  read does not mark peers on other releases as `baseline value unavailable`.
+  Other HTTP errors on telemetry still become `ERROR`.
 
 Not verified without a live controller:
 
@@ -136,9 +142,12 @@ Not verified without a live controller:
 - That `_inherited=true` is honoured on every release and that
   `inheritedSiteId` / `inheritedSiteName` are returned for inherited values. If
   they are not, inherited settings are still treated as set, but are not labelled.
+  A retry without `_inherited` after NCND00050 may succeed on some controllers
+  and omit inheritance labels.
 - What a site with nothing configured returns (an empty `response`, a missing
   member, or an HTTP error). The audit treats the first two as "not set" and any
-  HTTP error other than 404/405/410/501 as `ERROR`.
+  HTTP error other than 404/405/410/501 as `ERROR`, except telemetry NCND00050
+  as above (`N/A`).
 - The 404 case: a 404 is read as "endpoint not served" (`N/A`). A controller
   that answers 404 for an unconfigured setting would be reported as `N/A`.
 - The body of `locationServerSettings` (any non-empty body counts as set).
