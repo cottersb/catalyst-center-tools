@@ -234,6 +234,12 @@ def test_extra_acl_patterns_start_an_acl_like_block():
     ("MGMT-v01-15-2024", "MGMT"),
     ("FILTER.V12.31.1999", "FILTER"),
     ("MGMT", "MGMT"),
+    ("ACL - NTP - V2024.01.15", "ACL - NTP"),
+    ("ACL - NTP - V2025.12.31", "ACL - NTP"),
+    ("ACL - NTP - v2024-01-15", "ACL - NTP"),
+    ("ACL - NTP - 20240115", "ACL - NTP"),
+    ("ACL - NTP", "ACL - NTP"),
+    ("FILTER - MGMT - 01.15.2024", "FILTER - MGMT"),
     ("MGMT-2024", "MGMT-2024"),
     ("MGMT-v2024", "MGMT-v2024"),
     ("MGMTV2024", "MGMTV2024"),
@@ -259,13 +265,34 @@ def test_named_acl_headers_drop_trailing_dates():
         "ipv6 access-list V6_v20240601", " permit ipv6 any any",
         "mac access-list extended M.V01.15.2024", " permit any any",
         "ip access-list extended FOOV2025.12.31", " permit ip any any",
+        "ip access-list extended ACL - NTP - V2024.01.15", " permit udp any any eq ntp",
     ])
     assert mask.reduce_acls(text).split("\n") == [
         "ip access-list extended MGMT", f" {PRESENT}",
         "ipv6 access-list V6", f" {PRESENT}",
         "mac access-list extended M", f" {PRESENT}",
         "ip access-list extended FOO", f" {PRESENT}",
+        "ip access-list extended ACL - NTP", f" {PRESENT}",
     ]
+
+
+def test_spaced_acl_names_are_recognized_and_date_stripped():
+    """ACL names with spaces (e.g. ACL - NTP) must still strip a trailing VYYYY.MM.DD."""
+    assert mask.strip_trailing_acl_date("ACL - NTP - V2024.01.15") == "ACL - NTP"
+    assert mask.strip_trailing_acl_date("ACL - NTP - V2025.12.31") == "ACL - NTP"
+    assert mask.strip_trailing_acl_date("ACL - NTP") == "ACL - NTP"
+    assert mask.strip_trailing_acl_date("FILTER - MGMT - 2024-06-01") == "FILTER - MGMT"
+    assert mask._named_acl_header("ip access-list extended ACL - NTP - V2024.01.15") == (
+        "ip access-list extended ACL - NTP"
+    )
+    assert mask._named_acl_header("ip access-list extended ACL - NTP") == (
+        "ip access-list extended ACL - NTP"
+    )
+    # Reserved command forms stay non-ACL even when the rest of the line has spaces.
+    assert mask._named_acl_header("ip access-list resequence ACL - NTP 10 10") is None
+    assert mask.reduce_acls(
+        "ip access-list resequence ACL - NTP 10 10\nhostname x"
+    ) == "ip access-list resequence ACL - NTP 10 10\nhostname x"
 
 
 def test_extra_acl_pattern_headers_keep_trailing_dates():
@@ -282,6 +309,34 @@ def test_acls_that_differ_only_by_a_trailing_date_are_not_a_difference():
     assert compare(left, right)[2] == []
     compact = "hostname EFGH-sw\nip access-list extended MGMT_20250301\n deny ip any any\n"
     assert compare(left, compact)[2] == []
+
+
+def test_spaced_acl_basename_matches_dated_variant():
+    """Baseline 'ACL - NTP' pairs with 'ACL - NTP - VYYYY.MM.DD' on another controller."""
+    baseline = (
+        "hostname ABCD-sw\n"
+        "ip access-list extended ACL - NTP\n"
+        " permit udp any any eq ntp\n"
+    )
+    dated = (
+        "hostname EFGH-sw\n"
+        "ip access-list extended ACL - NTP - V2024.01.15\n"
+        " permit udp host 192.0.2.1 any eq ntp\n"
+    )
+    assert compare(baseline, dated)[2] == []
+    dotted_v = (
+        "hostname EFGH-sw\n"
+        "ip access-list extended ACL - NTP - V2025.12.31\n"
+        " deny udp any any eq ntp\n"
+    )
+    assert compare(baseline, dotted_v)[2] == []
+    hyphen_token = (
+        "hostname EFGH-sw\n"
+        "ip access-list extended ACL-NTP-V2024.01.15\n"
+        " permit udp any any eq ntp\n"
+    )
+    # Different spacing in the basename is still a different name.
+    assert [d.aspect for d in compare(baseline, hyphen_token)[2]] == ["body"]
 
 
 def test_trailing_dates_with_and_without_v_still_match():

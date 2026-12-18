@@ -456,7 +456,8 @@ def _pair_renames(base, source, codes):
     1. The same normalized body (site code and addresses masked) is the same
        template under another name: high confidence.
     2. Names that are the same words, or nearly the same text, once every site
-       code of the run is removed: medium confidence.
+       code of the run and a trailing date/version suffix are removed: medium
+       confidence (so ACL - NTP pairs with ACL - NTP - VYYYY.MM.DD).
 
     Pairs are one to one. A template with several candidates is left unpaired
     and noted. Nothing here changes what is reported as missing or extra.
