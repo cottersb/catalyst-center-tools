@@ -210,15 +210,26 @@ def test_extra_acl_patterns_start_an_acl_like_block():
     ("MGMT_01_15_2024", "MGMT"),
     ("FILTER.12.31.1999", "FILTER"),
     ("A-2099-12-31", "A"),
+    ("MGMT-v2024-01-15", "MGMT"),
+    ("MGMT-V2024-01-15", "MGMT"),
+    ("MGMT_v2024_01_15", "MGMT"),
+    ("MGMT.v2024.01.15", "MGMT"),
+    ("MGMT-v20240115", "MGMT"),
+    ("MGMT_V20240115", "MGMT"),
+    ("MGMT-v01-15-2024", "MGMT"),
+    ("FILTER.V12.31.1999", "FILTER"),
     ("MGMT", "MGMT"),
     ("MGMT-2024", "MGMT-2024"),
+    ("MGMT-v2024", "MGMT-v2024"),
     ("MGMT-202401", "MGMT-202401"),
+    ("MGMT-v2024-01-15-EXTRA", "MGMT-v2024-01-15-EXTRA"),
     ("MGMT-2024-01-15-EXTRA", "MGMT-2024-01-15-EXTRA"),
     ("2024-01-15", "2024-01-15"),
     ("MGMT-1899-01-15", "MGMT-1899-01-15"),
     ("MGMT-2100-01-15", "MGMT-2100-01-15"),
     ("MGMT-13-15-2024", "MGMT-13-15-2024"),
     ("MGMT-01-32-2024", "MGMT-01-32-2024"),
+    ("MGMT-version", "MGMT-version"),
 ])
 def test_strip_trailing_acl_date(name, expected):
     assert mask.strip_trailing_acl_date(name) == expected
@@ -227,8 +238,8 @@ def test_strip_trailing_acl_date(name, expected):
 def test_named_acl_headers_drop_trailing_dates():
     text = "\n".join([
         "ip access-list extended MGMT-2024-06-01", " permit tcp any any eq 22",
-        "ipv6 access-list V6_20240601", " permit ipv6 any any",
-        "mac access-list extended M.01.15.2024", " permit any any",
+        "ipv6 access-list V6_v20240601", " permit ipv6 any any",
+        "mac access-list extended M.V01.15.2024", " permit any any",
     ])
     assert mask.reduce_acls(text).split("\n") == [
         "ip access-list extended MGMT", f" {PRESENT}",
@@ -251,6 +262,19 @@ def test_acls_that_differ_only_by_a_trailing_date_are_not_a_difference():
     assert compare(left, right)[2] == []
     compact = "hostname EFGH-sw\nip access-list extended MGMT_20250301\n deny ip any any\n"
     assert compare(left, compact)[2] == []
+
+
+def test_trailing_dates_with_and_without_v_still_match():
+    without_v = "hostname ABCD-sw\nip access-list extended MGMT-2024-01-15\n permit ip 10.1.1.0 0.0.0.255 any\n"
+    with_v = "hostname EFGH-sw\nip access-list extended MGMT-v2025-03-01\n permit tcp host 192.0.2.7 any eq 22\n"
+    with_V = "hostname EFGH-sw\nip access-list extended MGMT_V20250301\n deny ip any any\n"
+    assert compare(without_v, with_v)[2] == []
+    assert compare(without_v, with_V)[2] == []
+    # lowercase v and uppercase V both strip to the same base name
+    left_v = "hostname ABCD-sw\nip access-list extended MGMT-v2024-01-15\n permit ip any any\n"
+    right_V = "hostname EFGH-sw\nip access-list extended MGMT-V2025-06-01\n permit tcp any any\n"
+    assert compare(left_v, right_V)[2] == []
+    assert mask.strip_trailing_acl_date("ACL-v20240115") == mask.strip_trailing_acl_date("ACL-V20240115") == "ACL"
 
 
 def test_a_different_acl_base_name_is_still_a_difference():
