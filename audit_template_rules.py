@@ -32,6 +32,20 @@ ip_addresses (default true) masks IPv4 addresses (with an optional /prefix;
 subnet and wildcard masks and the address part of host:port count too) and IPv6
 addresses as <IP>. patterns are extra regular expressions (matched per line);
 what they match is replaced by <IGNORED>.
+
+ACL entries and secret values are compared by presence only, also by default
+(audit_template_mask): an ACL is reduced to its header and "has entries", and the
+value of a password, key or community line is replaced by <secret configured>.
+Four more keys control that:
+
+  {"template_ignore": {"acl_entries": true, "acl_patterns": ["^ip prefix-list \\S+$"],
+                       "secrets": true, "secret_patterns": ["^\\s*my-token\\s+(\\S+)"]}}
+
+acl_entries and secrets (default true) switch the behavior off with false.
+acl_patterns are regular expressions for extra lines that start an ACL-like block
+(the matching line is its header, the following indented lines its entries).
+secret_patterns are regular expressions matched per line; the text of group 1
+(the whole match without a group) is replaced by <secret configured>.
 """
 
 import difflib
@@ -40,6 +54,7 @@ import re
 from dataclasses import dataclass, replace
 
 import audit_rules
+import audit_template_mask
 from audit_engine import AuditError
 
 SEPARATORS = r"[-_.\s]"
@@ -175,6 +190,10 @@ class IgnoreRules:
 
     ip_addresses: bool = True
     patterns: tuple = ()
+    acl_entries: bool = True
+    acl_patterns: tuple = ()
+    secrets: bool = True
+    secret_patterns: tuple = ()
 
     def apply(self, text):
         if self.ip_addresses:
@@ -183,8 +202,22 @@ class IgnoreRules:
             text = re.sub(pattern, IGNORED_PLACEHOLDER, text, flags=re.MULTILINE)
         return text
 
+    def apply_body(self, text):
+        """`apply`, after the secret values and the ACL entries of a template body are reduced."""
+        if self.secrets:
+            text = audit_template_mask.mask_secrets(
+                text, audit_template_mask.compile_patterns(self.secret_patterns)
+            )
+        if self.acl_entries:
+            text = audit_template_mask.reduce_acls(
+                text, audit_template_mask.compile_patterns(self.acl_patterns)
+            )
+        return self.apply(text)
+
     def describe(self):
         parts = ["site code", "IP addresses" if self.ip_addresses else "IP addresses (off)"]
+        parts.append("ACL entries (presence only)" if self.acl_entries else "ACL entries (off)")
+        parts.append("secret values (presence only)" if self.secrets else "secret values (off)")
         if self.patterns:
             parts.append(f"{len(self.patterns)} extra pattern(s)")
         return ", ".join(parts)
@@ -193,33 +226,51 @@ class IgnoreRules:
 DEFAULT_IGNORE = IgnoreRules()
 
 
+IGNORE_KEYS = ("ip_addresses", "patterns", "acl_entries", "acl_patterns", "secrets", "secret_patterns")
+
+
+def _flag(value, key):
+    flag = value.get(key, True)
+    if not isinstance(flag, bool):
+        raise audit_rules.RulesError(f'"template_ignore.{key}" must be true or false')
+    return flag
+
+
+def _pattern_list(value, key):
+    patterns = value.get(key, [])
+    if isinstance(patterns, str):
+        patterns = [patterns]
+    if not isinstance(patterns, list) or not all(isinstance(p, str) and p for p in patterns):
+        raise audit_rules.RulesError(f'"template_ignore.{key}" must be a list of regular expressions')
+    for pattern in patterns:
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            raise audit_rules.RulesError(f"template_ignore pattern {pattern!r} is not valid: {exc}")
+    return tuple(patterns)
+
+
 def apply_ignore_overrides(value):
     """IgnoreRules from the config "template_ignore" object (None = the defaults)."""
     if value is None:
         return DEFAULT_IGNORE
     if not isinstance(value, dict):
         raise audit_rules.RulesError(
-            '"template_ignore" must be an object with "ip_addresses" and "patterns"'
+            f'"template_ignore" must be an object with the keys {", ".join(IGNORE_KEYS)}'
         )
-    unknown = sorted(set(value) - {"ip_addresses", "patterns"})
+    unknown = sorted(set(value) - set(IGNORE_KEYS))
     if unknown:
         raise audit_rules.RulesError(
-            f"unknown template_ignore key(s): {', '.join(unknown)}. Known: ip_addresses, patterns"
+            f"unknown template_ignore key(s): {', '.join(unknown)}. Known: {', '.join(IGNORE_KEYS)}"
         )
-    ip_addresses = value.get("ip_addresses", True)
-    if not isinstance(ip_addresses, bool):
-        raise audit_rules.RulesError('"template_ignore.ip_addresses" must be true or false')
-    patterns = value.get("patterns", [])
-    if isinstance(patterns, str):
-        patterns = [patterns]
-    if not isinstance(patterns, list) or not all(isinstance(p, str) and p for p in patterns):
-        raise audit_rules.RulesError('"template_ignore.patterns" must be a list of regular expressions')
-    for pattern in patterns:
-        try:
-            re.compile(pattern)
-        except re.error as exc:
-            raise audit_rules.RulesError(f"template_ignore pattern {pattern!r} is not valid: {exc}")
-    return IgnoreRules(ip_addresses=ip_addresses, patterns=tuple(patterns))
+    return IgnoreRules(
+        ip_addresses=_flag(value, "ip_addresses"),
+        patterns=_pattern_list(value, "patterns"),
+        acl_entries=_flag(value, "acl_entries"),
+        acl_patterns=_pattern_list(value, "acl_patterns"),
+        secrets=_flag(value, "secrets"),
+        secret_patterns=_pattern_list(value, "secret_patterns"),
+    )
 
 
 def describe_ignore_rules(ignore):
@@ -229,6 +280,27 @@ def describe_ignore_rules(ignore):
         "IPv4 (with /prefix, masks, host:port) and IPv6 addresses are replaced by "
         f"{IP_PLACEHOLDER} in template bodies and parameter defaults before comparing.",
     )]
+    rows.append((
+        "acl_entries", "on" if ignore.acl_entries else "off",
+        "The entries (permit, deny, evaluate, dynamic and remark lines) of access lists in template bodies are "
+        f"not compared: each ACL is reduced to its header and {audit_template_mask.ACL_PRESENT} or "
+        f"{audit_template_mask.ACL_EMPTY}. A missing or empty ACL is a difference; different entries are not. "
+        "Covers ip, ipv6 and mac access-list blocks and numbered access-list N lines.",
+    ))
+    for pattern in ignore.acl_patterns:
+        rows.append(("acl pattern", pattern, "A line matching this regular expression starts an ACL-like block."))
+    rows.append((
+        "secrets", "on" if ignore.secrets else "off",
+        f"The value of passwords, secrets, keys, communities and passphrases in template bodies is replaced by "
+        f"{audit_template_mask.SECRET_TOKEN}: a line that is missing on one side is a difference, a different "
+        "value is not. Values are never written to the report, the diffs or the console.",
+    ))
+    for pattern in ignore.secret_patterns:
+        rows.append((
+            "secret pattern", pattern,
+            f"The text this regular expression matches (group 1, or all of it) is replaced by "
+            f"{audit_template_mask.SECRET_TOKEN}.",
+        ))
     for pattern in ignore.patterns:
         rows.append((
             "pattern", pattern, f"Text matching this regular expression is replaced by {IGNORED_PLACEHOLDER}.",

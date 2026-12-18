@@ -52,8 +52,8 @@ ATTRIBUTES = (
 )
 
 _SECRET_LINE = re.compile(
-    r"(?i)\b(password|secret|community|passphrase|key-string|pre-shared-key|privatekey|token)\b"
-    r"(\s+(?:\d+\s+)?)(\S+)"
+    r"(?i)(?<!<)\b(password|secret|community|passphrase|key-string|pre-shared-key|privatekey|token)\b"
+    r"(\s+(?:\d+\s+)?)(?!<secret configured>)(\S+)"
 )
 # A template variable ($name, ${name}) is not a secret value; "$9$..." is a hash.
 _VARIABLE = re.compile(r"\$[A-Za-z{]")
@@ -73,7 +73,7 @@ def normalize_body(text, code="", ignore=audit_template_rules.DEFAULT_IGNORE):
     """
     lines = str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
     body = "\n".join(line.rstrip() for line in lines).strip("\n")
-    return ignore.apply(replace_site_code(body, code))
+    return ignore.apply_body(replace_site_code(body, code))
 
 
 def content_hash(text):

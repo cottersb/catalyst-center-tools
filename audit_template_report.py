@@ -31,14 +31,25 @@ VERSION_NOTE = (
     "(latestVersion=true). A template with no committed version is compared as saved."
 )
 def normalization_note(result):
-    return (
+    ignore = result.ignore
+    note = (
         f"Before comparing, hashing and diffing, template bodies and parameter defaults have "
-        f"these masked: {result.ignore.describe()}. Addresses are shown as {rules_mod.IP_PLACEHOLDER}, "
-        f"so differences in IP addresses alone are not reported."
-        if result.ignore.ip_addresses else
-        f"Before comparing, hashing and diffing, template bodies and parameter defaults have "
-        f"these masked: {result.ignore.describe()}. IP addresses are compared as written."
+        f"these masked: {ignore.describe()}. "
+    ) + (
+        f"Addresses are shown as {rules_mod.IP_PLACEHOLDER}, so differences in IP addresses alone are not reported."
+        if ignore.ip_addresses else "IP addresses are compared as written."
     )
+    if ignore.acl_entries:
+        note += (
+            " ACLs are reduced to their header and whether they have entries: a missing or empty ACL is "
+            "a difference, different entries are not."
+        )
+    if ignore.secrets:
+        note += (
+            " Passwords, keys and communities are reduced to a presence token: a missing one is a "
+            "difference, a different value is not. Secret values are never written to this report."
+        )
+    return note
 
 
 KEY_NOTE = (

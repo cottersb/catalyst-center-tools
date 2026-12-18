@@ -549,7 +549,7 @@ def test_report_keeps_formula_like_text_as_text_and_hides_secrets(template_world
     peer = template_world("EFGH")
     base.add("=Core", "enable password first-value\nhostname ABCD")
     peer.add("=Core", "enable password second-value\nhostname EFGH")
-    result = audit(template_world)
+    result = audit(template_world, ignore=rules.apply_ignore_overrides({"secrets": False}))
     path = tmp_path / "t.xlsx"
     report.write_template_workbook(result, path)
     workbook = load_workbook(path)
