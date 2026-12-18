@@ -4,6 +4,10 @@ Response and request shape adapters for alternate Catalyst Center endpoints.
 The tools work on the shapes the primary paths return (see the "default"
 shape). When catalyst_endpoints falls back to an alternate path, these helpers
 convert its bodies to that shape, so callers do not branch on version.
+
+Adapters are keyed by shape name, not by release. A shape that is identical
+from the minimum supported release upward is defined once; release gates live
+in catalyst_endpoints (since/until), not here.
 """
 
 import re

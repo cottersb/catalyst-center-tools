@@ -38,7 +38,9 @@ from task_status import (
     wait_for_task,
 )
 
+# Milestones plus one identical 2.3.7.x patch (inherits min-version paths).
 RELEASES = ["2.3.7.9", "2.3.7.11", "3.1.6", "3.2.3"]
+MILESTONES = ["2.3.7.9", "3.1.6", "3.2.3"]
 TOKEN = "tok"
 
 
@@ -122,7 +124,8 @@ def test_compare_pads_short_versions():
 @pytest.mark.parametrize("number,release", [
     ((2, 3, 7, 9), "2.3.7.9"),
     ((2, 3, 7, 10), "2.3.7.9"),
-    ((2, 3, 7, 11), "2.3.7.11"),
+    ((2, 3, 7, 11), "2.3.7.9"),  # identical patch; no separate milestone
+    ((3, 1, 3), "2.3.7.9"),
     ((3, 1, 6), "3.1.6"),
     ((3, 1, 7), "3.1.6"),
     ((3, 2, 3), "3.2.3"),
@@ -134,8 +137,12 @@ def test_nearest_release(number, release):
 
 
 def test_api_version_tested_flag():
+    assert ApiVersion((2, 3, 7, 9)).tested
+    assert ApiVersion((2, 3, 7, 11)).tested
+    assert ApiVersion((3, 1, 3)).tested  # above the floor, even if not a milestone
     assert ApiVersion((3, 1, 6)).tested
-    assert not ApiVersion((3, 1, 3)).tested
+    assert not ApiVersion((2, 3, 7, 8)).tested
+    assert not ApiVersion((2, 3, 5, 0)).tested
 
 
 @pytest.mark.parametrize("value,expected", [
@@ -241,13 +248,25 @@ def test_override_skips_the_lookup(fake, real_detect_version):
     assert fake.calls == []
 
 
-def test_untested_release_warns_once(fake, real_detect_version, capsys):
+def test_release_below_minimum_warns_once(fake, real_detect_version, capsys):
+    fake.serve("GET", "/dna/intent/api/v1/dnac-release", Reply({
+        "response": {"installedVersion": "2.3.5.0-1"},
+    }))
+    controller = Controller("lab", "lab.example.test", 443, "Basic x", False)
+    real_detect_version(controller, TOKEN)
+    out = capsys.readouterr().out
+    assert "below the minimum supported release" in out
+    assert "2.3.7.9" in out
+
+
+def test_patch_above_minimum_does_not_warn(fake, real_detect_version, capsys):
     fake.serve("GET", "/dna/intent/api/v1/dnac-release", Reply({
         "response": {"installedVersion": "3.1.3-1"},
     }))
     controller = Controller("lab", "lab.example.test", 443, "Basic x", False)
-    real_detect_version(controller, TOKEN)
-    assert "not one of the tested releases" in capsys.readouterr().out
+    version = real_detect_version(controller, TOKEN)
+    assert version.tested
+    assert "below the minimum supported release" not in capsys.readouterr().out
 
 
 def test_get_token_runs_detection(monkeypatch, fake, real_detect_version):
@@ -393,6 +412,31 @@ def test_every_operation_has_a_variant_for_every_release():
         controller = controller_for(release)
         for operation in always:
             assert catalyst_endpoints.variants_for(controller, operation), (release, operation)
+
+
+def test_identical_paths_are_single_min_version_definitions():
+    """Core paths are one Variant from the floor up, not copied per patch."""
+    from catalyst_versions import min_supported_tuple
+
+    floor = min_supported_tuple()
+    for name in (
+        "auth_token",
+        "network_devices",
+        "command_runner_read",
+        "site_ntp_settings",
+        "site_telemetry_settings",
+        "template_details",
+    ):
+        variants = catalyst_endpoints.OPERATIONS[name]
+        assert len(variants) == 1, name
+        assert variants[0].since == floor, name
+        assert variants[0].until == ()
+
+
+def test_below_minimum_has_no_core_endpoints():
+    controller = controller_for("2.3.5.0")
+    with pytest.raises(EndpointUnavailable):
+        endpoint_url(controller, "network_devices")
 
 
 def test_unknown_operation_is_a_key_error():

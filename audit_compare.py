@@ -118,7 +118,7 @@ def collect_global(controller, rules, *, login, delay, retries, timeout, entry, 
     if client is None:
         return _failed(rules, entry.note), None
     if not version.tested:
-        entry.note = "not a tested release"
+        entry.note = "below minimum supported release"
 
     log(f"  {controller.name}: finding the {GLOBAL_NAME} site")
     try:

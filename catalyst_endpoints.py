@@ -4,24 +4,25 @@ Version-aware endpoint registry for the Catalyst Center API.
 Each operation has an ordered list of Variants. A variant is a path template
 plus the release range where it is documented:
 
-  since  first release that has the path (inclusive, default: always)
+  since  first release that has the path (inclusive; default: MIN_SUPPORTED)
   until  first release that no longer has it (exclusive, default: never)
   shape  name of the response/request shape the path uses (see catalyst_shapes)
 
-Callers ask for an operation by name. The registry drops variants outside the
-controller's release and orders the rest. call_variants() also retries the next
-variant when a path answers 404/405/410/501, and remembers the one that worked
-for that host, so a release outside the documented ranges still ends up on a
-path it supports.
+Identical paths across releases are registered once with a minimum version
+(and optionally until), not copied per patch. Callers ask for an operation by
+name. The registry drops variants outside the controller's release and orders
+the rest. call_variants() also retries the next variant when a path answers
+404/405/410/501, and remembers the one that worked for that host, so a release
+outside the documented ranges still ends up on a path it supports.
 
-To support a new release, extend the since/until ranges. To add an endpoint
-(for example for a new audit), add an Operation to OPERATIONS.
+To support a new release, extend since/until only when the path truly changes.
+To add an endpoint (for example for a new audit), add an Operation to OPERATIONS.
 """
 
 from dataclasses import dataclass
 from urllib.parse import quote
 
-from catalyst_versions import compare, get_api_version, host_key
+from catalyst_versions import compare, get_api_version, host_key, min_supported_tuple
 
 # HTTP statuses that mean "this path does not exist here" rather than "the call failed".
 MISSING_STATUSES = (404, 405, 410, 501)
@@ -29,6 +30,9 @@ MISSING_STATUSES = (404, 405, 410, 501)
 # Both bases are 1-based and capped at 500 on the paged list endpoints used here.
 PAGE_LIMIT = 500
 PAGE_START = 1
+
+# Default lower bound for paths that are the same from the support floor upward.
+_MIN = min_supported_tuple()
 
 
 class EndpointUnavailable(Exception):
@@ -43,15 +47,17 @@ class Variant:
     shape: str = "default"
 
     def available(self, version):
-        if self.since and compare(version, self.since) < 0:
+        lower = self.since or _MIN
+        if compare(version, lower) < 0:
             return False
         if self.until and compare(version, self.until) >= 0:
             return False
         return True
 
 
-def _single(path):
-    return (Variant(path),)
+def _single(path, since=_MIN, shape="default"):
+    """One path that applies from since (default: minimum supported) upward."""
+    return (Variant(path, since=since, shape=shape),)
 
 
 _INTENT = "/dna/intent/api/v1"
@@ -71,38 +77,39 @@ OPERATIONS = {
     # Command runner
     "command_runner_read": _single(f"{_INTENT}/network-device-poller/cli/read-request"),
 
-    # Site hierarchy. The v1 site API is the documented path on every tested
-    # release; the site-design list and building-v2 paths are the alternates.
+    # Site hierarchy. The v1 site API is the documented path from the support
+    # floor upward; the site-design list and building-v2 paths are alternates.
     "sites": (
-        Variant(f"{_INTENT}/site"),
-        Variant(f"{_INTENT}/sites", shape="sites_v1"),
+        Variant(f"{_INTENT}/site", since=_MIN),
+        Variant(f"{_INTENT}/sites", since=_MIN, shape="sites_v1"),
     ),
     # Network Settings endpoints (`/sites/{id}/...Settings`) document the site
     # id as coming from GET /sites. Prefer that list for settings audits so the
     # id matches what telemetrySettings and siblings expect.
     "sites_for_settings": (
-        Variant(f"{_INTENT}/sites", shape="sites_v1"),
-        Variant(f"{_INTENT}/site"),
+        Variant(f"{_INTENT}/sites", since=_MIN, shape="sites_v1"),
+        Variant(f"{_INTENT}/site", since=_MIN),
     ),
     "site_update": (
-        Variant(f"{_INTENT}/site/{{site_id}}"),
-        Variant("/dna/intent/api/v2/buildings/{site_id}", shape="buildings_v2"),
+        Variant(f"{_INTENT}/site/{{site_id}}", since=_MIN),
+        Variant("/dna/intent/api/v2/buildings/{site_id}", since=_MIN, shape="buildings_v2"),
     ),
     "building": _single("/dna/intent/api/v2/buildings/{site_id}"),
 
-    # Task and file services. The /api/v1 gateway paths are what 2.3.7.x
-    # returns in its own task URLs. Newer releases list the /dna/intent paths
-    # in their documented API, so those go first there. The tasks-service path
-    # is a last resort with a different body (shape tasks_v1).
+    # Task and file services. Preference order differs by major line: the
+    # /api/v1 gateway paths are what 2.3.7.x returns in its own task URLs;
+    # 3.x documents /dna/intent first. The same path is listed twice only to
+    # change order, not as a per-patch copy. The tasks-service path is a last
+    # resort with a different body (shape tasks_v1).
     "task": (
-        Variant("/api/v1/task/{task_id}", until=(3, 0)),
-        Variant(f"{_INTENT}/task/{{task_id}}"),
+        Variant("/api/v1/task/{task_id}", since=_MIN, until=(3, 0)),
+        Variant(f"{_INTENT}/task/{{task_id}}", since=_MIN),
         Variant("/api/v1/task/{task_id}", since=(3, 0)),
-        Variant(f"{_INTENT}/tasks/{{task_id}}", shape="tasks_v1"),
+        Variant(f"{_INTENT}/tasks/{{task_id}}", since=_MIN, shape="tasks_v1"),
     ),
     "file": (
-        Variant("/api/v1/file/{file_id}", until=(3, 0)),
-        Variant(f"{_INTENT}/file/{{file_id}}"),
+        Variant("/api/v1/file/{file_id}", since=_MIN, until=(3, 0)),
+        Variant(f"{_INTENT}/file/{{file_id}}", since=_MIN),
         Variant("/api/v1/file/{file_id}", since=(3, 0)),
     ),
 
@@ -117,8 +124,9 @@ OPERATIONS = {
         f"{_INTENT}/data/reports/{{report_id}}/executions/{{execution_id}}"
     ),
 
-    # Per-site settings, for cross-site audits. Present on every tested release
-    # unless a range says otherwise. Each takes the site UUID as {site_id}.
+    # Per-site settings, for cross-site audits. Same path from the support
+    # floor upward unless a range says otherwise. Each takes the site UUID as
+    # {site_id}.
     "site_aaa_settings": _single(f"{_INTENT}/sites/{{site_id}}/aaaSettings"),
     "site_banner_settings": _single(f"{_INTENT}/sites/{{site_id}}/bannerSettings"),
     "site_dhcp_settings": _single(f"{_INTENT}/sites/{{site_id}}/dhcpSettings"),
@@ -130,23 +138,23 @@ OPERATIONS = {
         f"{_INTENT}/sites/{{site_id}}/imageDistributionSettings"
     ),
     "site_device_credentials": _single(f"{_INTENT}/sites/{{site_id}}/deviceCredentials"),
-    # Absent from the 3.1.6 API description, present in 3.2.3.
+    # Absent before 3.2; present from 3.2 upward (checked on 3.2.3).
     "site_location_server_settings": (
         Variant(f"{_INTENT}/sites/{{site_id}}/locationServerSettings", since=(3, 2)),
     ),
 
-    # Template Programmer (CLI templates), for the template audit. Every path
-    # below is in the published API description of all four tested releases.
-    # The v2 reads are listed first: they page (offset/limit, max 500) and the
-    # v2 template list can carry version details. The v1 reads are the
-    # fallback; they return the whole list in one reply.
+    # Template Programmer (CLI templates), for the template audit. Same paths
+    # from the support floor upward. The v2 reads are listed first: they page
+    # (offset/limit, max 500) and the v2 template list can carry version
+    # details. The v1 reads are the fallback; they return the whole list in
+    # one reply.
     "template_projects": (
-        Variant(f"{_INTENT_V2}/template-programmer/project", shape="template_v2"),
-        Variant(f"{_INTENT}/template-programmer/project", shape="template_v1"),
+        Variant(f"{_INTENT_V2}/template-programmer/project", since=_MIN, shape="template_v2"),
+        Variant(f"{_INTENT}/template-programmer/project", since=_MIN, shape="template_v1"),
     ),
     "template_list": (
-        Variant(f"{_INTENT_V2}/template-programmer/template", shape="template_v2"),
-        Variant(f"{_INTENT}/template-programmer/template", shape="template_v1"),
+        Variant(f"{_INTENT_V2}/template-programmer/template", since=_MIN, shape="template_v2"),
+        Variant(f"{_INTENT}/template-programmer/template", since=_MIN, shape="template_v1"),
     ),
     # Full template (body, parameters, device types). latestVersion=true reads
     # the latest committed version.

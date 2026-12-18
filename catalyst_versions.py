@@ -10,6 +10,12 @@ comes from, in order:
 
 Version tuples are zero-padded to four parts so that (3, 1) and (3, 1, 0)
 compare equal.
+
+Support is a minimum floor (MIN_SUPPORTED_RELEASE), not an enumerated list of
+every patch. Controllers at or above that floor are treated as supported.
+API_MILESTONES are the releases whose published descriptions were checked, and
+the points where documented behaviour can change; patches between milestones
+inherit the lower bound without a separate registry entry.
 """
 
 import re
@@ -17,12 +23,18 @@ from dataclasses import dataclass
 
 import requests
 
-# Releases the compatibility layer was written and tested against.
-SUPPORTED_RELEASES = ("2.3.7.9", "2.3.7.11", "3.1.6", "3.2.3")
+# Floor of the compatibility layer. Controllers at or above this are supported;
+# endpoint ranges use this as the default "since" when a path is the same from
+# the floor upward.
+MIN_SUPPORTED_RELEASE = "2.3.7.9"
 
-# Behaviour used when the release is unknown. Matches what the tools did before
-# version support existed.
-BASELINE_RELEASE = "2.3.7.9"
+# Behaviour used when the release is unknown. Matches the minimum floor.
+BASELINE_RELEASE = MIN_SUPPORTED_RELEASE
+
+# Releases whose API descriptions were path-checked, and where registry
+# behaviour can differ (for example task/file preference at 3.0, or an
+# endpoint that appears only from 3.2). Do not list every identical patch.
+API_MILESTONES = ("2.3.7.9", "3.1.6", "3.2.3")
 
 # Tried in order until one answers with a release number.
 RELEASE_PATHS = (
@@ -63,6 +75,10 @@ def compare(left, right):
     return (a > b) - (a < b)
 
 
+def min_supported_tuple():
+    return parse_version(MIN_SUPPORTED_RELEASE)
+
+
 @dataclass(frozen=True)
 class ApiVersion:
     """A controller release plus where the number came from."""
@@ -76,13 +92,13 @@ class ApiVersion:
 
     @property
     def release(self):
-        """Closest supported release at or below this one (lowest when older than all)."""
+        """Closest API milestone at or below this one (lowest when older than all)."""
         return nearest_release(self.number)
 
     @property
     def tested(self):
-        """True when the number is one of SUPPORTED_RELEASES."""
-        return any(compare(self.number, parse_version(r)) == 0 for r in SUPPORTED_RELEASES)
+        """True when the number is at or above MIN_SUPPORTED_RELEASE."""
+        return compare(self.number, min_supported_tuple()) >= 0
 
 
 def same_release(left, right):
@@ -93,7 +109,7 @@ def same_release(left, right):
 
 
 def nearest_release(number):
-    releases = sorted(parse_version(r) for r in SUPPORTED_RELEASES)
+    releases = sorted(parse_version(r) for r in API_MILESTONES)
     chosen = releases[0]
     for release in releases:
         if compare(release, number) <= 0:
@@ -173,7 +189,7 @@ def _warn_once(key, message):
 def describe(version):
     text = f"API version {version.text} ({version.source})"
     if not version.tested:
-        text += "; not a tested release"
+        text += f"; below minimum supported release {MIN_SUPPORTED_RELEASE}"
     return text
 
 
@@ -227,7 +243,7 @@ def _warn_untested(controller, version):
         return
     _warn_once(
         ("untested", version.text),
-        f"release {version.text} is not one of the tested releases "
-        f"({', '.join(SUPPORTED_RELEASES)}). Endpoints are chosen by version number and "
+        f"release {version.text} is below the minimum supported release "
+        f"({MIN_SUPPORTED_RELEASE}). Endpoints are chosen by version number and "
         "retried on alternates when a path is missing.",
     )
