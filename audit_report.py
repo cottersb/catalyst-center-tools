@@ -217,7 +217,7 @@ def build_compare_workbook(result):
         ("PASS", "presence rule: set. match rule: equals the baseline controller's value."),
         ("FAIL", "presence rule: not set. match rule: differs from the baseline."),
         ("ERROR", "could not be read or compared; see the Failures sheet."),
-        ("N/A", "the release does not serve the setting, or the field does not exist on one of the releases."),
+        ("N/A", "release/field not comparable, or the baseline could not provide a match value."),
     ]
     row += 2
     for status, text in legend:

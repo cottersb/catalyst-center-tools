@@ -129,13 +129,18 @@ paged site list; nothing below it is read). Cross-release handling:
   difference (match). Releases are compared as numbers, so 2.3.7.9 and
   2.3.7.11 count as different.
 - A differing value is always a failure.
-- `site_telemetry_settings` uses the same path on every tested release; there is
-  no documented alternate. Some controllers answer HTTP 500 with `NCND00050`
-  (platform internal error). After confirming the site id came from `/sites`,
-  the audit retries with `_inherited=false` then with no query; if NCND00050
-  remains, the telemetry cells are `N/A` with a note (not `ERROR`), so a failed
-  baseline read does not mark peers as `baseline value unavailable`. Other HTTP
-  errors on telemetry still become `ERROR`.
+- `site_telemetry_settings` uses the same path on every tested release
+  (`GET /dna/intent/api/v1/sites/{id}/telemetrySettings`). The 2.3.7.9 through
+  3.2.3 SDK descriptions list **no alternate retrieve path**. Older composite
+  `GET /dna/intent/api/v2/network` (sunset) returns SNMP/NTP/AAA/DNS shape data,
+  not the telemetrySettings body (wired/wireless/app-visibility switches).
+- Some controllers answer HTTP 500 with `NCND00050` (platform internal error) for
+  that call. The audit prefers the Global id from GET `/sites`, then retries
+  `_inherited=false`, bare query, and (when different) the Global id from GET
+  `/site`. Any remaining telemetry HTTP 500 / NCND00050 is `N/A` with a
+  controller note. Match peers whose baseline cannot provide a value are also
+  `N/A` (`baseline does not provide it`), not `ERROR`. Other non-500 HTTP errors
+  on telemetry still become `ERROR` on the failing controller.
 
 Not verified without a live controller:
 
@@ -150,8 +155,8 @@ Not verified without a live controller:
   and omit inheritance labels.
 - What a site with nothing configured returns (an empty `response`, a missing
   member, or an HTTP error). The audit treats the first two as "not set" and any
-  HTTP error other than 404/405/410/501 as `ERROR`, except telemetry NCND00050
-  as above (`N/A`).
+  HTTP error other than 404/405/410/501 as `ERROR`, except telemetry HTTP 500 /
+  NCND00050 as above (`N/A`).
 - The 404 case: a 404 is read as "endpoint not served" (`N/A`). A controller
   that answers 404 for an unconfigured setting would be reported as `N/A`.
 - The body of `locationServerSettings` (any non-empty body counts as set).

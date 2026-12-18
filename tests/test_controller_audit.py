@@ -254,7 +254,7 @@ def test_baseline_login_failure_leaves_presence_checks_working(world):
     assert cell(result, "controller_b", "ntp.servers").status == FAIL
     assert cell(result, "controller_b", "dns.servers").status == PASS
     match = cell(result, "controller_b", "telemetry.wireless")
-    assert match.status == ERROR and match.reason.startswith("baseline value unavailable")
+    assert match.status == NA and match.reason.startswith("baseline does not provide it")
 
 
 def test_failing_endpoint_is_one_error_cell(world):
@@ -308,9 +308,30 @@ def test_telemetry_ncnd00050_on_baseline_does_not_error_peers(world):
         cell_ = cell(result, name, "telemetry.wireless")
         assert cell_.status == NA, (name, cell_.status, cell_.reason)
         assert "NCND00050" in cell_.reason or "baseline does not provide it" in cell_.reason
+    entries = {e.name: e for e in result.entries}
+    assert "NCND00050" in entries["controller_a"].note
     assert cell(result, "controller_b", "ntp.servers").status == PASS
     assert cell(result, "controller_c", "banner").status == PASS
     assert not [c for c in result.problems() if c.key.startswith("telemetry.")]
+
+
+def test_telemetry_ncnd00050_error_code_field_is_detected(world):
+    """NCND00050 may arrive as errorCode with a separate message."""
+    add, _controllers, deployments = world
+    add("controller_a", "3.1.6")
+    add("controller_b", "2.3.7.9")
+    deployments["controller_b"].overrides[("gid-controller_b", "site_telemetry_settings")] = Reply(
+        {
+            "response": {
+                "errorCode": "NCND00050",
+                "message": "An Internal error occurred while processing the request",
+            }
+        },
+        500,
+    )
+    result = compare(world)
+    assert cell(result, "controller_b", "telemetry.wireless").status == NA
+    assert "NCND00050" in cell(result, "controller_b", "telemetry.wireless").reason
 
 
 def test_telemetry_ncnd00050_retries_without_inherited(world):
@@ -354,6 +375,48 @@ def test_settings_prefer_sites_list_id_for_telemetry(world):
         for path, _params, _headers in dep.settings_calls(design_id)
     )
     assert result.problems() == []
+
+
+def test_telemetry_retries_legacy_site_id_when_sites_id_fails(world):
+    """
+    If GET /sites Global id returns telemetry 500 but the legacy /site Global
+    id succeeds, use the alternate id (observed shape disagreement on 2.3.7.x).
+    """
+    add, _controllers, deployments = world
+    add("controller_a", "2.3.7.9")
+    add("controller_b", "2.3.7.9")
+    dep = deployments["controller_b"]
+    legacy_id = dep.global_id
+    design_id = "design-gid-controller_b"
+    dep.design_sites = [
+        site_record(design_id, "Global", "Global", "area"),
+    ]
+    # Design id has no working telemetry body; override it to 500.
+    dep.set_settings(design_id)
+    dep.overrides[(design_id, "site_telemetry_settings")] = Reply(_NCND00050, 500)
+    # Legacy /site Global id still has the default telemetry settings.
+    result = compare(world)
+    assert cell(result, "controller_b", "telemetry.wireless").status == PASS
+    assert any(
+        f"/sites/{legacy_id}/telemetrySettings" in path
+        for path, _params, _headers in dep.settings_calls(legacy_id)
+    )
+    assert result.problems() == []
+
+
+def test_telemetry_bare_http_500_is_na_not_error(world):
+    """HTTP 500 with an empty body still softens to N/A after retries."""
+    add, _controllers, deployments = world
+    add("controller_a", "3.1.6")
+    add("controller_b", "2.3.7.9")
+    deployments["controller_b"].overrides[("gid-controller_b", "site_telemetry_settings")] = Reply(
+        None, 500
+    )
+    result = compare(world)
+    wired = cell(result, "controller_b", "telemetry.wired_data_collection")
+    assert wired.status == NA
+    assert "NCND00050" in wired.reason or "telemetry settings unavailable" in wired.reason
+    assert cell(result, "controller_b", "ntp.servers").status == PASS
 
 
 def test_global_site_missing_is_an_error(world):

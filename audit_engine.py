@@ -241,6 +241,22 @@ def _is_ncnd00050(observation):
     return _NCND00050.lower() in (observation.message or "").lower()
 
 
+def _is_telemetry_platform_failure(observation):
+    """
+    True when telemetrySettings failed in a way that may be a bad site id,
+    inherited-query quirk, or platform fault — worth retrying, then N/A.
+
+    Matches NCND00050 when present, and any HTTP 500 (some replies omit the
+    error code on a later attempt, which previously aborted soft-fail).
+    """
+    if observation is None or observation.status != "error":
+        return False
+    message = observation.message or ""
+    if _NCND00050.lower() in message.lower():
+        return True
+    return message.startswith("HTTP 500")
+
+
 def reply_problem(response):
     """Observation for a reply that is not a usable 2xx, else None."""
     status = response.status_code
@@ -288,27 +304,49 @@ def read(client, operation, params_for, *, missing_is_na=True, **path_params):
     return reply_json(response), variant
 
 
-def fetch_setting(client, operation, site_id):
+_TELEMETRY_INHERITED_PARAMS = (
+    {"_inherited": "true"},
+    {"_inherited": "false"},
+    {},
+)
+
+
+def fetch_setting(client, operation, site_id, alternate_site_ids=()):
     """
     Read one per-site settings endpoint, inherited values included. Never raises.
 
-    For telemetry settings, some controllers answer NCND00050 (HTTP 500). The
-    call is retried with `_inherited=false`, then with no query; a remaining
-    NCND00050 is recorded as N/A so match checks do not cascade ERROR to peers
-    on other releases.
+    For telemetry settings, some controllers answer HTTP 500 / NCND00050. The
+    published Intent path has no alternate, so the call is retried across
+    `_inherited` variants and any alternate Global site ids (legacy GET /site
+    when it disagrees with GET /sites). A remaining platform 500 is recorded
+    as N/A so match checks do not cascade ERROR to peers on other releases.
     """
     observation, _variant = read(
         client, operation, lambda variant, offset: {"_inherited": "true"}, site_id=site_id
     )
-    if operation != "site_telemetry_settings" or not _is_ncnd00050(observation):
+    if operation != "site_telemetry_settings":
         return observation
-    for params in ({"_inherited": "false"}, {}):
+    if observation.status == "ok" or not _is_telemetry_platform_failure(observation):
+        return observation
+
+    site_ids = [site_id]
+    for alt in alternate_site_ids or ():
+        if alt and alt not in site_ids:
+            site_ids.append(alt)
+
+    # First id already tried with _inherited=true; continue from false/bare,
+    # then full inherited variants on any alternate id.
+    attempts = [(site_id, params) for params in _TELEMETRY_INHERITED_PARAMS[1:]]
+    for alt in site_ids[1:]:
+        attempts.extend((alt, params) for params in _TELEMETRY_INHERITED_PARAMS)
+
+    for sid, params in attempts:
         retry, _ = read(
-            client, operation, lambda variant, offset, p=params: p, site_id=site_id
+            client, operation, lambda variant, offset, p=params: p, site_id=sid
         )
         if retry.status == "ok":
             return retry
-        if not _is_ncnd00050(retry):
+        if not _is_telemetry_platform_failure(retry):
             return retry
     return Observation("na", message=_TELEMETRY_NCND00050_NA)
 
@@ -485,8 +523,10 @@ def judge(rule, extracted, baseline, is_baseline, site, names=None):
         cell.reason = "baseline"
         return cell
     elif baseline is None or baseline.status in ("na", "error"):
-        cell.status = ERROR
-        cell.reason = "baseline value unavailable" + (
+        # Match rules need a baseline value. Treat a missing/failed baseline as
+        # not comparable (N/A), not as an ERROR on every peer.
+        cell.status = NA
+        cell.reason = "baseline does not provide it" + (
             f" ({baseline.reason})" if baseline is not None and baseline.reason else ""
         )
         return cell
