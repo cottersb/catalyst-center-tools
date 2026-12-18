@@ -288,7 +288,7 @@ python update_buildings.py apply -i buildings_corrected.csv --commit   # write
 
 ### Clean old reports
 
-Finds timestamped Excel and CSV reports written by any of the tools in the current working directory (or `--dir`), groups them by family (basename with the `YYYYMMDD_HHMMSS` timestamp removed), and lists files older than 30 days. At least one copy of each family is always kept (the newest, when every copy is older than the window). Default is a dry run; pass `--apply` to delete.
+Finds timestamped Excel and CSV reports written by any of the tools in the current working directory (or `--dir`), groups them by family (basename with the `YYYYMMDD_HHMMSS` timestamp removed), and lists files older than 30 days. At least one copy of each family is always kept (the newest, when every copy is older than the window). Location / site-code prefixes from multi-controller runs stay in the family name, so reports for different locations are kept separately. Default is a dry run; pass `--apply` to delete.
 
 ```bash
 python cleanup_reports.py

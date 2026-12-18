@@ -32,6 +32,18 @@ def test_report_family_strips_timestamp():
     )
 
 
+def test_report_family_keeps_location_site_code_prefix():
+    assert cleanup.report_family("site_a_controller_audit_20260101_120000.xlsx") == (
+        "site_a_controller_audit.xlsx"
+    )
+    assert cleanup.report_family("site_b_controller_audit_20260101_120000.xlsx") == (
+        "site_b_controller_audit.xlsx"
+    )
+    assert cleanup.report_family("ABCD_switch_power_20260101_120000.xlsx") != (
+        cleanup.report_family("EFGH_switch_power_20260101_120000.xlsx")
+    )
+
+
 def test_is_report_artifact_requires_timestamp_and_suffix(tmp_path):
     stamped = _touch(tmp_path / "switch_power_20260101_120000.xlsx", age_days=1)
     plain = _touch(tmp_path / "notes.xlsx", age_days=40)
@@ -75,6 +87,18 @@ def test_plan_treats_families_independently(tmp_path):
     )
     assert to_delete == [power_old]
     assert set(kept) == {power_new, gaps_only}
+
+
+def test_plan_keeps_each_location_family_separately(tmp_path):
+    """Different location / site-code prefixes are distinct families."""
+    a_older = _touch(tmp_path / "site_a_controller_audit_20250101_120000.xlsx", age_days=60)
+    a_newer = _touch(tmp_path / "site_a_controller_audit_20250201_120000.xlsx", age_days=45)
+    b_only = _touch(tmp_path / "site_b_controller_audit_20250101_120000.xlsx", age_days=50)
+    to_delete, kept = cleanup.plan_deletions(
+        [a_older, a_newer, b_only], days=30
+    )
+    assert to_delete == [a_older]
+    assert set(kept) == {a_newer, b_only}
 
 
 def test_list_report_files_is_not_recursive(tmp_path):

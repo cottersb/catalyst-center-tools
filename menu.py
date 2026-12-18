@@ -794,7 +794,7 @@ TOOLS = (
         "view": (
             "List or delete locally generated Excel/CSV report files older than a retention window.",
             "Applies to timestamped reports from every tool (inventory, checks, power, audits), not only the controller audit.",
-            "Files are grouped by family (basename with the timestamp removed). At least one copy of each family is kept.",
+            "Files are grouped by family (basename with the timestamp removed; location / site-code prefixes stay). At least one copy of each family is kept.",
             "Run is a dry run (lists what would be removed). Advanced can set the retention days, directory and --apply.",
             "days — delete files older than this many days (default: 30).",
             "directory — folder to scan (default: current working directory).",

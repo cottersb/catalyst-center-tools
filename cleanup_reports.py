@@ -31,8 +31,14 @@ def report_family(path):
     """
     Family key for a report path: stem with YYYYMMDD_HHMMSS removed, plus suffix.
 
+    Only the run timestamp is stripped. A location / site-code prefix from a
+    multi-controller run stays in the family, so reports for different
+    locations are never collapsed together when pruning.
+
     Examples:
       controller_audit_20260101_120000.xlsx -> controller_audit.xlsx
+      site_a_controller_audit_20260101_120000.xlsx -> site_a_controller_audit.xlsx
+      site_b_controller_audit_20260101_120000.xlsx -> site_b_controller_audit.xlsx
       site_a_redundancy_20260101_120000_summary.csv -> site_a_redundancy_summary.csv
     """
     path = Path(path)
@@ -64,7 +70,8 @@ def plan_deletions(paths, *, days=DEFAULT_DAYS, now=None):
 
     A file is eligible when its modification time is older than days.
     Within each family, never delete the last remaining file: if every copy is
-    old, keep the newest.
+    old, keep the newest. Families keep location / site-code prefixes, so each
+    location is retained independently.
     """
     if days < 0:
         raise ValueError("days must be 0 or greater")
