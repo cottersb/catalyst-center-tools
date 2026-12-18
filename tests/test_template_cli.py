@@ -482,7 +482,8 @@ def test_the_menu_runs_one_audit_with_one_authentication_per_controller(fleet, a
         calls.append((module, list(argv)))
         return menu.default_runner(module, argv)
 
-    feed = iter(["7", "1", "1", "y", "", "", "", str(len(menu.TOOLS) + 1)])
+    # Controller audit → Run → baseline ABCD → Settings and templates → project default
+    feed = iter(["7", "1", "1", "3", "", "", "q"])
     output = []
     code = menu.run_menu(input_fn=lambda prompt="": next(feed), output_fn=output.append, runner=runner)
     assert code == 0

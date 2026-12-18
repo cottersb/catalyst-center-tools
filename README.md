@@ -10,7 +10,7 @@ Runtime dependencies are `requests` and `openpyxl`, plus the standard library. U
 
 | Script | Optional command (after `pip install -e .`) | Purpose |
 |---------|--------|---------|
-| `menu.py` | `cct-menu` | Numbered prompt to run a tool, view its options, or set them and run |
+| `menu.py` | `cct-menu` | Numbered prompt to run a tool, view its options, or set them and run (`b` back, `q` quit) |
 | `run_commands.py` | `cct-run-commands` | Run read-only CLI commands on devices through the command runner; optional resync + retry; export Excel/CSV |
 | `check_cdp_isis.py` | `cct-check-cdp-isis` | Flag CDP adjacencies between in-scope devices that lack a matching ISIS neighbor |
 | `check_redundancy.py` | `cct-check-redundancy` | Role-aware uplink redundancy audit from CDP |
