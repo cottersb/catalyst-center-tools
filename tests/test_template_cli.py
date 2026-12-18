@@ -31,7 +31,7 @@ def test_passing_run_prints_progress_and_the_report_path(fleet, capsys):
     out = capsys.readouterr().out
     assert code == 0
     for expected in ("Comparing templates of 1 controller(s) with baseline ABCD",
-                     f"ABCD: project {PROJECT}", "naming rule site_code_in_name: forbid",
+                     f"ABCD: project {PROJECT}", "naming rule site_code_in_name: ignore",
                      "[1/2] ABCD (baseline)", "[2/2] EFGH", "logging in", "2 template(s)",
                      "Naming 0  Missing 0  Extra 0  Content 0  Errors 0",
                      "Match keys: 2; matched templates compared: 2", "Report: "):
@@ -48,11 +48,27 @@ def test_findings_exit_zero_and_are_summarized(fleet, capsys):
     assert code == 0
     assert out.splitlines()[-1].startswith("Audit complete: ")
     assert out.splitlines()[-1].endswith("Exit status 0.")
-    assert "Naming 1  Missing 1  Extra 1" in out
-    assert "NAMING  EFGH: EFGH-Extra:" in out and "-> Extra" in out
+    assert "Naming 0  Missing 1  Extra 1" in out
+    assert "NAMING" not in out
     assert "MISSING EFGH: Core:" in out
+    assert "EXTRA" in out and "EFGH-Extra" in out
     workbook = load_workbook(fleet.tmp_path / "report.xlsx")
     assert "Failures" in workbook.sheetnames
+
+
+def test_forbid_naming_still_flags_site_code_in_names(fleet, capsys):
+    a, b = two_matching(fleet)
+    b.add("EFGH-Extra")
+    cfg = fleet.tmp_path / "forbid.json"
+    cfg.write_text(json.dumps({"template_naming": {"site_code_in_name": "forbid"}}))
+    code = settings_audit.main([
+        "--templates-only", "--baseline-controller", "ABCD", "--all",
+        "--config", str(cfg), "-o", fleet.out(),
+    ])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "naming rule site_code_in_name: forbid" in out
+    assert "NAMING  EFGH: EFGH-Extra:" in out and "-> Extra" in out
 
 
 def test_the_token_is_never_printed_or_written(fleet, capsys):
@@ -86,12 +102,13 @@ def test_config_file_projects_and_naming(fleet, capsys):
     cfg.write_text(json.dumps({
         "baseline_controller": "ABCD",
         "template_projects": [PROJECT],
-        "template_naming": {"site_code_in_name": "ignore"},
+        "template_naming": {"site_code_in_name": "forbid"},
     }))
     code = settings_audit.main(["--templates-only", "--config", str(cfg), "--all", "-o", fleet.out()])
     out = capsys.readouterr().out
     assert code == 0
-    assert "naming rule site_code_in_name: ignore" in out
+    assert "naming rule site_code_in_name: forbid" in out
+    assert "NAMING  EFGH: EFGH-Extra:" in out
 
 
 def test_no_project_anywhere_fails_with_a_clear_message(fleet, capsys):
@@ -156,7 +173,7 @@ def test_option_mistakes_fail_with_usage(fleet, capsys, argv, message):
 def test_list_naming_rules_prints_and_exits(capsys):
     assert settings_audit.main(["--list-naming-rules"]) == 0
     out = capsys.readouterr().out
-    assert "site_code_in_name" in out and "forbid" in out
+    assert "site_code_in_name" in out and "ignore" in out
 
 
 def test_bad_naming_config_is_a_usage_error(fleet, capsys):
@@ -254,7 +271,8 @@ def test_findings_in_either_part_exit_zero(fleet, capsys):
     a, b = two_matching(fleet)
     b.add("EFGH-Extra")
     assert combined(fleet) == 0
-    assert "Naming 1" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Naming 0" in out and "Extra 1" in out
     only = ["--templates-only", "--baseline-controller", "ABCD", "--all", "-o", fleet.out("only")]
     assert settings_audit.main(only) == 0
 

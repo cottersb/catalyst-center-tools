@@ -4,8 +4,10 @@ which Template Programmer project each controller is audited in.
 
 Site code. Each controller's NAME in controllers.env is its 4-letter site code.
 Some template names contain it and some do not, so the code is removed from a
-name before templates are matched across controllers (match_key), and a name
-that still carries it is a naming finding (naming standard below).
+name before templates are matched across controllers (match_key) and before
+possible-rename name similarity. A name that still carries it is not flagged by
+default (naming standard below); the framework can still report it when the
+rule mode is set to forbid.
 
 The code counts as part of a name when it stands alone between separators or at
 either end, ignoring case: "ABCD-Access", "Access_abcd_Base", "Access ABCD".
@@ -13,9 +15,10 @@ either end, ignoring case: "ABCD-Access", "Access_abcd_Base", "Access ABCD".
 '.' and white space.
 
 Naming standards live in DEFAULT_NAMING_RULES, the one place that lists them.
-A rule can be switched with the "template_naming" object of the --config file:
+Violation flagging is off by default (mode "ignore"). A rule can be switched
+with the "template_naming" object of the --config file:
 
-  {"template_naming": {"site_code_in_name": "ignore"}}
+  {"template_naming": {"site_code_in_name": "forbid"}}
 
 To add a standard later, add a NamingRule to DEFAULT_NAMING_RULES and a check
 function to CHECKS (a function of name and site code that returns None or a
@@ -354,7 +357,7 @@ DEFAULT_NAMING_RULES = (
     NamingRule(
         key="site_code_in_name",
         label="Site code in template name",
-        mode="forbid",
+        mode="ignore",
         modes=("forbid", "ignore"),
         description="Template names must not contain the controller's site code (its NAME).",
     ),

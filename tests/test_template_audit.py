@@ -108,10 +108,8 @@ def test_every_release_pair(template_world, baseline_release, other_release):
         ("content", "Core"),
         ("extra", "Extra-One"),
         ("missing", "Edge-Policy"),
-        ("naming", "Access-Base"),
     ]
-    naming = next(f for f in result.problems() if f.kind == "naming")
-    assert (naming.controller, naming.template, naming.suggestion) == ("EFGH", "EFGH-Access-Base", "Access-Base")
+    assert not [f for f in result.problems() if f.kind == "naming"]
 
     assert cell(result, "access-base", "EFGH").status == PRESENT
     assert cell(result, "access-base", "EFGH").content == SAME
@@ -395,12 +393,22 @@ def test_parameter_name_differences_fail(template_world):
     ]
 
 
-def test_naming_findings_include_the_baseline(template_world):
+def test_default_naming_does_not_flag_site_code_in_names(template_world):
     base = template_world("ABCD")
     peer = template_world("EFGH")
     base.add("ABCD_Core")
     peer.add("Core")
     result = audit(template_world)
+    assert kinds(result) == []
+    assert cell(result, "core", "EFGH").status == PRESENT
+
+
+def test_naming_findings_include_the_baseline_when_forbid(template_world):
+    base = template_world("ABCD")
+    peer = template_world("EFGH")
+    base.add("ABCD_Core")
+    peer.add("Core")
+    result = audit(template_world, naming=rules.apply_naming_overrides({"site_code_in_name": "forbid"}))
     assert kinds(result) == [("naming", "Core")]
     assert result.problems()[0].controller == "ABCD"
     assert cell(result, "core", "EFGH").status == PRESENT
@@ -515,7 +523,7 @@ def test_report_sheets(template_world, tmp_path):
 
     summary = dict(row[:2] for row in sheet_rows(workbook, "Summary")[:16])
     assert summary["Baseline controller"] == "ABCD"
-    assert summary["Naming-standard findings"] == 1
+    assert summary["Naming-standard findings"] == 0
     assert summary["Missing on a controller"] == 1 and summary["Extra on a controller"] == 1
     assert "latest committed version" in summary["Template version compared"]
 
@@ -527,7 +535,7 @@ def test_report_sheets(template_world, tmp_path):
     assert rows["Edge-Policy"]["EFGH"] == MISSING and rows["Extra-One"]["EFGH"] == EXTRA
     assert rows["Access-Base"]["EFGH"] == PRESENT and rows["Access-Base"]["EFGH template name"] == "EFGH-Access-Base"
     assert rows["Core"]["EFGH content"] == DIFFERS
-    assert rows["Access-Base"]["Naming findings"] == "EFGH: EFGH-Access-Base -> Access-Base"
+    assert rows["Access-Base"]["Naming findings"] in ("", None)
 
     diffs = sheet_rows(workbook, "Content diffs")
     assert diffs[0][0] == "Match key" and "Unified diff" in diffs[0][-1]
@@ -537,11 +545,10 @@ def test_report_sheets(template_world, tmp_path):
     assert len(row[9]) == 16 and len(row[10]) == 16 and row[9] != row[10]
 
     failures = sheet_rows(workbook, "Failures")
-    assert [r[1] for r in failures[1:]] == ["Naming standard", "Missing", "Extra", "Content differs"]
-    assert failures[1][7] == "Access-Base"
+    assert [r[1] for r in failures[1:]] == ["Missing", "Extra", "Content differs"]
 
     rules_rows = sheet_rows(workbook, "Rules")
-    assert rules_rows[1][0] == "site_code_in_name" and rules_rows[1][2] == "forbid"
+    assert rules_rows[1][0] == "site_code_in_name" and rules_rows[1][2] == "ignore"
 
 
 def test_report_keeps_formula_like_text_as_text_and_hides_secrets(template_world, tmp_path):

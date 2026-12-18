@@ -533,12 +533,10 @@ def run_compare_controllers(ui):
     return args
 
 
-def audit_list_args(ui, *, naming_rules=False):
+def audit_list_args(ui):
     """The --list-* options only print what an audit checks, so they need no controller."""
     if ui.confirm("Only list the settings the audit checks, then exit?"):
         args = ["--list-settings"]
-    elif naming_rules and ui.confirm("Only list the template naming rules, then exit?"):
-        args = ["--list-naming-rules"]
     else:
         return None
     config_file = ui.existing_file("Config file (JSON)", required=False)
@@ -565,7 +563,7 @@ def audit_pacing_args(ui):
 
 
 def form_compare_controllers(ui):
-    listing = audit_list_args(ui, naming_rules=True)
+    listing = audit_list_args(ui)
     if listing:
         return listing
     controllers = require_controllers(ui)
@@ -803,7 +801,7 @@ TOOLS = (
             "config file — optional JSON with rule overrides, template_projects, template_naming and template_ignore (Advanced). See audit.example.json.",
             "CLI templates — compares the templates of one Template Programmer project with the baseline controller: names containing the site code (the controller's 4-letter NAME), templates missing or extra, and content differences (latest committed version; site code and IP addresses ignored, ACL entries and secret values compared by presence only, with trailing dates on ACL names stripped; see template_ignore in the config file). Asks for the project name(s); a blank answer uses TEMPLATE_PROJECT from controllers.env. Templates that only one side has are listed as possible renames when their bodies are identical or their names are nearly the same once site codes and a trailing date/version suffix are removed (still counted as missing and extra); Advanced can set the diff length and, by default, also compare the content of those pairs.",
             "pacing — seconds between requests, retries and timeout per request (Advanced).",
-            "list only — Advanced can print the settings checked, or the template naming rules, without contacting a controller.",
+            "list only — Advanced can print the settings checked without contacting a controller.",
             "output — base file name (default: controller_audit_TIMESTAMP).",
         ),
         "run": run_compare_controllers,
