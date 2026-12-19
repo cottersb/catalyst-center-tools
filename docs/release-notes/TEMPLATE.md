@@ -1,13 +1,16 @@
-# YY.MM.N (Beta)
+# YY.MM.N
 
 Copy this file to `YY.MM.N.md` for each cut. Paste the same sections into the
 GitHub Release body. Keep wording opsec-safe (no customer, site, or deployment
 detail). Prefer GitHub issue ids (`#30`) for caveats.
 
+Publish as the GitHub **latest** Release. Title matches the tag (`YY.MM.N`).
+Leave “Set as a pre-release” unchecked.
+
 ## Introduction
 
-catalyst-center-tools **YY.MM.N** is a **beta** build of command-line utilities
-for the Cisco Catalyst Center Intent API.
+catalyst-center-tools **YY.MM.N** — command-line utilities for the Cisco
+Catalyst Center Intent API.
 
 - Python **3.8+**
 - Runtime packages expected in the environment: `requests`, `openpyxl`

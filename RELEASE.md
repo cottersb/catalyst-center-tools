@@ -1,6 +1,6 @@
 # Releases
 
-Beta GitHub Releases for catalyst-center-tools. Naming follows Cisco-style
+Official GitHub Releases for catalyst-center-tools. Naming follows Cisco-style
 three-field stamps so it sits naturally next to Catalyst Center / IOS
 workflows.
 
@@ -23,9 +23,9 @@ Rules:
   January bumps year and month together (`26.12.3` then next cut `27.01.1`).
   Do not keep an old year on a January fix; the stamp is when we shipped.
 - **Git tag and Release name:** exactly `26.12.1` (never `v26.12.1`).
-- **Title example:** `26.12.1 (Beta)`.
-- **Pre-release:** every GitHub Release is marked **pre-release** while the
-  project stays beta.
+- **Title:** same as the tag (`26.12.1`).
+- **Latest release:** publish as the GitHub **latest** Release (leave
+  “Set as a pre-release” unchecked).
 
 The live version string lives in the `VERSION` file at the repo root (read by
 `app_version.py` and `--version` on the CLIs / menu). Update `VERSION` in the
@@ -51,14 +51,13 @@ Each cut has an in-repo note at `docs/release-notes/YY.MM.N.md` and the same
 sections on the GitHub Release body. Copy from
 `docs/release-notes/TEMPLATE.md`:
 
-1. **Introduction** — version, beta status, supported Python, how to run from
-   the tarball.
+1. **Introduction** — version, supported Python, how to run from the tarball.
 2. **New Features** — user-facing additions since the last release.
 3. **Changes** — behavior or CLI changes that are not brand-new features
    (omit if empty).
 4. **Resolved Caveats** — bugs/limitations fixed in this release (prefer
    GitHub issue ids such as `#30`).
-5. **Open Caveats** — known issues still present; honest beta limits.
+5. **Open Caveats** — known issues still present.
 6. **Compatibility** — min Python; expected packages; generic Catalyst Center /
    Intent notes (see also `docs/api-compatibility.md`).
 
@@ -100,9 +99,10 @@ explicitly approved.
 4. [ ] Verify the tarball: extract to a temp dir, `python menu.py --version`,
       smoke a `--help` on a tool.
 5. [ ] Create annotated tag **without** a `v` prefix:
-      `git tag -a YY.MM.N -m "YY.MM.N (Beta)"` and push the tag.
-6. [ ] Create a GitHub Release named `YY.MM.N`, title `YY.MM.N (Beta)`, mark
-      **pre-release**, paste the body from `docs/release-notes/YY.MM.N.md`.
+      `git tag -a YY.MM.N -m "YY.MM.N"` and push the tag.
+6. [ ] Create a GitHub **latest** Release named `YY.MM.N`, title `YY.MM.N`
+      (leave “Set as a pre-release” unchecked), paste the body from
+      `docs/release-notes/YY.MM.N.md`.
 7. [ ] Attach `catalyst-center-tools.tar.gz` built from the tagged commit.
 8. [ ] Update `docs/release-notes/open-caveats.md` if anything was resolved or
       newly known.
