@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "catalyst-center-tools"
-version = "0.1.0"
+version = "26.12.1"
 description = "Command-line utilities for the Cisco Catalyst Center (DNA Center) Intent API"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -31,6 +31,7 @@ cct-cleanup-reports = "cleanup_reports:main"
 
 [tool.setuptools]
 py-modules = [
+    "app_version",
     "audit_cli",
     "audit_compare",
     "audit_console",

@@ -39,6 +39,7 @@ import argparse
 import re
 import sys
 
+import app_version
 import audit_console
 import config
 from auth import login
@@ -602,6 +603,7 @@ def build_parser():
             f"(default: {DEFAULT_MARKERS_TEXT})"
         ),
     )
+    app_version.add_version_argument(p)
     add_runner_arguments(p)
     config.add_controller_arguments(p)
     return p

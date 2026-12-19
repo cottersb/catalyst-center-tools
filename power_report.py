@@ -16,6 +16,7 @@ import re
 import sys
 from pathlib import Path
 
+import app_version
 import config
 from auth import login
 from device_power import (
@@ -148,6 +149,7 @@ def build_parser():
         default=600,
         help="Seconds to wait for the report execution (default: 600)",
     )
+    app_version.add_version_argument(parser)
     config.add_controller_arguments(parser)
     return parser
 

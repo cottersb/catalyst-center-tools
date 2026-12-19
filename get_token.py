@@ -5,6 +5,7 @@ Script to retrieve and display authentication token from Cisco DNA Center.
 import argparse
 import sys
 
+import app_version
 import config
 from auth import get_token
 
@@ -13,6 +14,7 @@ def build_parser():
     parser = argparse.ArgumentParser(
         description="Retrieve an authentication token from Catalyst Center.",
     )
+    app_version.add_version_argument(parser)
     config.add_controller_arguments(parser)
     return parser
 

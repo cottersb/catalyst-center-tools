@@ -21,6 +21,8 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
+import app_version
+
 # Matches the local timestamp config.timestamp() embeds in default output names.
 _TIMESTAMP = re.compile(r"_\d{8}_\d{6}")
 _REPORT_SUFFIXES = {".xlsx", ".csv"}
@@ -139,6 +141,7 @@ def build_parser():
             "window, keeping at least one copy of each report family."
         ),
     )
+    app_version.add_version_argument(parser)
     parser.add_argument(
         "--days",
         type=int,
