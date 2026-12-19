@@ -34,6 +34,7 @@ import csv
 import sys
 from pathlib import Path
 
+import app_version
 import config
 from auth import login
 from csv_util import write_csv
@@ -313,6 +314,7 @@ def build_parser():
     parser = argparse.ArgumentParser(
         description="Export or mass-update Catalyst Center building address/GPS (Catalyst Center 2.3.7.9 through 3.2.3).",
     )
+    app_version.add_version_argument(parser)
     sub = parser.add_subparsers(dest="command", required=True)
 
     export_p = sub.add_parser("export", help="Export current buildings to CSV")

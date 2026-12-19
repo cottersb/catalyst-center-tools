@@ -6,12 +6,14 @@ Each tool is still a normal CLI: this menu builds the same arguments and calls
 that module's main().
 """
 
+import argparse
 import importlib
 import shlex
 import sys
 import time
 from pathlib import Path
 
+import app_version
 import audit_engine
 import check_cdp_isis
 import check_redundancy
@@ -1019,9 +1021,17 @@ def run_menu(input_fn=None, output_fn=None, runner=None, *, auto_clean=True):
         return 0
 
 
+def build_parser():
+    parser = argparse.ArgumentParser(
+        description="Interactive menu for the Catalyst Center tools.",
+    )
+    app_version.add_version_argument(parser)
+    return parser
+
+
 def main(argv=None):
     """Open the menu. Direct script CLIs are unchanged."""
-    del argv
+    build_parser().parse_args(argv)
     return run_menu()
 
 

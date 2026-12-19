@@ -49,6 +49,7 @@ from check_cdp_isis import (
     scoped_inventory,
     write_issues_csv,
 )
+import app_version
 from csv_util import write_csv
 from devices import device_index
 from run_commands import add_runner_arguments, run_commands_for_args
@@ -324,6 +325,7 @@ def build_parser():
         metavar="N",
         help=f"Minimum qualifying uplink CDP peers (default: {DEFAULT_MIN_UPLINKS})",
     )
+    app_version.add_version_argument(p)
     add_runner_arguments(p)
     config.add_controller_arguments(p)
     return p

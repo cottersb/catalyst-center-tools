@@ -27,6 +27,7 @@ from pathlib import Path
 
 import requests
 
+import app_version
 from auth import auth_headers, login
 import config
 from csv_util import write_csv
@@ -647,6 +648,7 @@ def build_parser():
         metavar="NAME",
         help="Output base name without extension (default: dnac_inventory_TIMESTAMP)",
     )
+    app_version.add_version_argument(parser)
     add_runner_arguments(parser)
     config.add_controller_arguments(parser)
     return parser

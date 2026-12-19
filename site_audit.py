@@ -30,6 +30,7 @@ import argparse
 import sys
 from pathlib import Path
 
+import app_version
 import audit_console
 import audit_rules
 from audit_console import say
@@ -95,6 +96,7 @@ def build_parser(prog=None):
         parser,
         "Output base name without extension (default: site_audit_TIMESTAMP)",
     )
+    app_version.add_version_argument(parser)
     config.add_controller_arguments(parser)
     return parser
 
