@@ -234,13 +234,6 @@ def _api_message(response):
     return ""
 
 
-def _is_ncnd00050(observation):
-    """True when an error observation names the NCND00050 platform internal error."""
-    if observation is None or observation.status != "error":
-        return False
-    return _NCND00050.lower() in (observation.message or "").lower()
-
-
 def _is_telemetry_platform_failure(observation):
     """
     True when telemetrySettings failed in a way that may be a bad site id,
